@@ -2,6 +2,7 @@
 import { SMSAnalysisService } from './SMSAnalysisService';
 import { databaseService } from './DatabaseService';
 import { NativeModules, Platform, DeviceEventEmitter } from 'react-native';
+import { claimSms, smsKey } from './smsDedupe';
 
 const { SMSModule } = NativeModules;
 
@@ -12,6 +13,13 @@ export const backgroundSmsHandler = async (taskData: any) => {
 
   if (!phoneNumber || !messageBody) {
     console.warn('Background SMS Task missing data:', taskData);
+    return;
+  }
+
+  // Only processing path for incoming SMS. Claimed before any await, so a second
+  // delivery of the same message stops here.
+  if (!claimSms(smsKey(phoneNumber, messageBody, msgTimestamp))) {
+    console.log('Duplicate SMS delivery ignored');
     return;
   }
 
@@ -34,10 +42,12 @@ export const backgroundSmsHandler = async (taskData: any) => {
     } else {
       console.log('✅ SMS Allowed (Background)');
 
-      // 1. Save to System Inbox (so it is not lost)
+      // 1. Save to System Inbox (native: only as default SMS app, idempotent)
       if (Platform.OS === 'android') {
         await SMSModule.saveSmsToInbox(phoneNumber, messageBody, msgTimestamp);
-        SMSModule.showNotification(phoneNumber, messageBody);
+        if (await SMSModule.shouldNotifyAllowedSms()) {
+          SMSModule.showNotification(phoneNumber, messageBody, msgTimestamp);
+        }
       }
 
       // 2. Save to App Inbox (DB)
@@ -46,10 +56,10 @@ export const backgroundSmsHandler = async (taskData: any) => {
         messageContent: messageBody,
         timestamp: msgTimestamp
       });
-
-      // 3. Notify UI (if app is running)
-      DeviceEventEmitter.emit('STATS_UPDATED');
     }
+
+    // 3. Notify UI (if app is running), whatever the outcome
+    DeviceEventEmitter.emit('STATS_UPDATED');
 
     console.log('Background SMS processing complete');
   } catch (error) {

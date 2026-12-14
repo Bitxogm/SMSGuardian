@@ -56,8 +56,40 @@ public class SMSModule extends ReactContextBaseJavaModule {
         }
     }
 
+    /**
+     * Identity of one SMS: sender + body + PDU timestamp. Used by the receiver dedupe and as
+     * the source of the notification id, so a repeated delivery replaces instead of stacking.
+     */
+    public static String messageKey(String phoneNumber, String messageBody, long timestamp) {
+        return phoneNumber + '\0' + messageBody + '\0' + timestamp;
+    }
+
+    static boolean isDefaultSmsApp(Context context) {
+        return context.getPackageName().equals(Telephony.Sms.getDefaultSmsPackage(context));
+    }
+
+    /**
+     * Whether SMSGuardian must post its own notification for an SMS it let through.
+     * Only as the default SMS app: otherwise the system SMS app already notifies, and a second
+     * notice would duplicate it. Quarantine/block notices are not governed by this.
+     * The default SMS role work (C1 to C3) is expected to revisit this condition.
+     */
+    static boolean allowedSmsNeedsOwnNotification(Context context) {
+        return isDefaultSmsApp(context);
+    }
+
     @ReactMethod
-    public void showNotification(String phoneNumber, String messageBody) {
+    public void shouldNotifyAllowedSms(Promise promise) {
+        try {
+            promise.resolve(allowedSmsNeedsOwnNotification(getReactApplicationContext()));
+        } catch (Exception e) {
+            Log.e(TAG, "Could not check the default SMS app", e);
+            promise.resolve(false);
+        }
+    }
+
+    @ReactMethod
+    public void showNotification(String phoneNumber, String messageBody, double timestamp) {
         try {
             Context context = getReactApplicationContext();
             Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
@@ -77,8 +109,9 @@ public class SMSModule extends ReactContextBaseJavaModule {
                     .setAutoCancel(true);
 
             NotificationManagerCompat notificationManager = NotificationManagerCompat.from(context);
-            // notificationId is a unique int for each notification that you must define
-            notificationManager.notify((int) System.currentTimeMillis(), builder.build());
+            // Stable id per message: a repeated call for the same SMS replaces the notice
+            int notificationId = messageKey(phoneNumber, messageBody, (long) timestamp).hashCode();
+            notificationManager.notify(notificationId, builder.build());
         } catch (Exception e) {
             Log.e(TAG, "Error showing notification", e);
         }
@@ -135,10 +168,28 @@ public class SMSModule extends ReactContextBaseJavaModule {
         }
     }
 
+    /**
+     * Writes an allowed SMS to the system SMS provider. Only the default SMS app may write
+     * there; otherwise the system SMS app already stored it. Idempotent: if the same
+     * address + body with a date within 2 s is already present, nothing is inserted.
+     */
     @ReactMethod
     public void saveSmsToInbox(String phoneNumber, String messageBody, double timestamp, Promise promise) {
         try {
             Context context = getReactApplicationContext();
+            if (!isDefaultSmsApp(context)) {
+                Log.d(TAG, "Not the default SMS app: provider write skipped");
+                promise.resolve(false);
+                return;
+            }
+
+            long date = (long) timestamp;
+            if (existsInProvider(context, phoneNumber, messageBody, date)) {
+                Log.d(TAG, "SMS already in the provider: insert skipped");
+                promise.resolve(true);
+                return;
+            }
+
             ContentValues values = new ContentValues();
             values.put("address", phoneNumber);
             values.put("body", messageBody);
@@ -158,6 +209,21 @@ public class SMSModule extends ReactContextBaseJavaModule {
         } catch (Exception e) {
             Log.e(TAG, "Error saving SMS to inbox", e);
             promise.resolve(false); // Graceful fail
+        }
+    }
+
+    private static boolean existsInProvider(Context context, String phoneNumber, String messageBody, long date) {
+        String selection = Telephony.Sms.ADDRESS + " = ? AND " + Telephony.Sms.BODY + " = ? AND "
+                + Telephony.Sms.DATE + " BETWEEN ? AND ?";
+        String[] args = {
+            phoneNumber,
+            messageBody,
+            String.valueOf(date - 2000),
+            String.valueOf(date + 2000)
+        };
+        try (Cursor cursor = context.getContentResolver().query(
+                Telephony.Sms.Inbox.CONTENT_URI, new String[] { Telephony.Sms._ID }, selection, args, null)) {
+            return cursor != null && cursor.getCount() > 0;
         }
     }
 
