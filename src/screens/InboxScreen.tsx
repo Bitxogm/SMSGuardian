@@ -14,6 +14,19 @@ interface InboxMessage {
 
 export const InboxScreen: React.FC = () => {
   const [messages, setMessages] = useState<InboxMessage[]>([]);
+  const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
+
+  const toggleExpanded = (id: number) => {
+    setExpandedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     loadMessages();
@@ -74,9 +87,16 @@ export const InboxScreen: React.FC = () => {
         <Text style={styles.sender}>{item.phone_number}</Text>
         <Text style={styles.date}>{new Date(item.timestamp).toLocaleString()}</Text>
       </View>
-      <Text style={styles.content} numberOfLines={3}>
-        {item.message_content}
-      </Text>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        onPress={() => toggleExpanded(item.id)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: expandedIds.has(item.id) }}
+      >
+        <Text style={styles.content} numberOfLines={expandedIds.has(item.id) ? undefined : 3}>
+          {item.message_content}
+        </Text>
+      </TouchableOpacity>
       <View style={styles.actions}>
         <TouchableOpacity
           style={styles.quarantineButton}
@@ -103,6 +123,7 @@ export const InboxScreen: React.FC = () => {
         <FlatList
           data={messages}
           renderItem={renderItem}
+          extraData={expandedIds}
           keyExtractor={(item) => item.id.toString()}
           contentContainerStyle={styles.list}
           refreshing={false}
