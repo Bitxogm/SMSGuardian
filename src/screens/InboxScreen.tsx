@@ -1,7 +1,10 @@
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, DeviceEventEmitter } from 'react-native';
 import { databaseService } from '../services/DatabaseService';
 import { SMSAnalysisService } from '../services/SMSAnalysisService';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMultiSelect } from '../hooks/useMultiSelect';
+import { runSequentially } from '../utils/runSequentially';
+import { SelectionBar } from '../components/SelectionBar';
 
 interface InboxMessage {
   id: number;
@@ -12,9 +15,30 @@ interface InboxMessage {
   date_received: string;
 }
 
+// Shared by the per-message button and the bulk action so both behave the same
+const moveInboxMessageToQuarantine = async (msg: InboxMessage): Promise<void> => {
+  // 1. Add to Quarantine
+  await databaseService.quarantineSMS({
+    phoneNumber: msg.phone_number,
+    messageContent: msg.message_content,
+    reason: 'Manual Quarantine',
+    threatLevel: 'suspicious', // User manual action implies suspicion
+    timestamp: msg.timestamp,
+    urls: SMSAnalysisService.extractURLs(msg.message_content)
+  });
+
+  // 2. Remove from Inbox
+  await databaseService.deleteInboxMessage(msg.id);
+};
+
 export const InboxScreen: React.FC = () => {
   const [messages, setMessages] = useState<InboxMessage[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
+  const messageIds = useMemo(() => messages.map(m => m.id), [messages]);
+  const selection = useMultiSelect(messageIds);
+  const { selectedIds, isSelecting } = selection;
+  const listExtraData = useMemo(() => ({ expandedIds, selectedIds }), [expandedIds, selectedIds]);
+  const bulkInProgress = useRef(false);
 
   const toggleExpanded = (id: number) => {
     setExpandedIds(prev => {
@@ -55,18 +79,7 @@ export const InboxScreen: React.FC = () => {
           style: 'destructive',
           onPress: async () => {
             try {
-              // 1. Add to Quarantine
-              await databaseService.quarantineSMS({
-                phoneNumber: msg.phone_number,
-                messageContent: msg.message_content,
-                reason: 'Manual Quarantine',
-                threatLevel: 'suspicious', // User manual action implies suspicion
-                timestamp: msg.timestamp,
-                urls: SMSAnalysisService.extractURLs(msg.message_content)
-              });
-
-              // 2. Remove from Inbox
-              await databaseService.deleteInboxMessage(msg.id);
+              await moveInboxMessageToQuarantine(msg);
 
               // 3. Refresh UI
               loadMessages();
@@ -81,39 +94,140 @@ export const InboxScreen: React.FC = () => {
     );
   };
 
-  const renderItem = ({ item }: { item: InboxMessage }) => (
-    <View style={styles.card}>
-      <View style={styles.header}>
-        <Text style={styles.sender}>{item.phone_number}</Text>
-        <Text style={styles.date}>{new Date(item.timestamp).toLocaleString()}</Text>
-      </View>
-      <TouchableOpacity
-        activeOpacity={0.7}
-        onPress={() => toggleExpanded(item.id)}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: expandedIds.has(item.id) }}
-      >
-        <Text style={styles.content} numberOfLines={expandedIds.has(item.id) ? undefined : 3}>
-          {item.message_content}
-        </Text>
-      </TouchableOpacity>
-      <View style={styles.actions}>
+  const selectedMessages = () => messages.filter(m => selectedIds.has(m.id));
+
+  const runExclusive = async (work: () => Promise<void>) => {
+    if (bulkInProgress.current) return;
+    bulkInProgress.current = true;
+    try {
+      await work();
+    } finally {
+      bulkInProgress.current = false;
+    }
+  };
+
+  const handleBulkDelete = () => {
+    const ids = selectedMessages().map(m => m.id);
+    if (ids.length === 0) return;
+    Alert.alert(
+      'Eliminar mensajes',
+      `¿Eliminar ${ids.length} mensajes? Esta acción no se puede deshacer.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => runExclusive(async () => {
+            try {
+              await databaseService.deleteInboxMessages(ids);
+            } catch (error) {
+              Alert.alert('Error', 'No se pudieron eliminar los mensajes.');
+              return;
+            }
+            selection.clear();
+            loadMessages();
+            DeviceEventEmitter.emit('STATS_UPDATED');
+          }),
+        },
+      ]
+    );
+  };
+
+  const handleBulkMoveToQuarantine = () => {
+    const targets = selectedMessages();
+    if (targets.length === 0) return;
+    Alert.alert(
+      'Mover a Cuarentena',
+      `¿Estás seguro? Se moverán ${targets.length} mensajes a cuarentena para su análisis.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Mover',
+          style: 'destructive',
+          onPress: () => runExclusive(async () => {
+            const failed = await runSequentially(targets, moveInboxMessageToQuarantine);
+            const completed = targets.length - failed.length;
+            if (failed.length === 0) {
+              selection.clear();
+            } else {
+              selection.select(failed.map(m => m.id));
+            }
+            loadMessages();
+            if (completed > 0) {
+              DeviceEventEmitter.emit('STATS_UPDATED');
+            }
+            if (failed.length > 0) {
+              Alert.alert(
+                `${completed} de ${targets.length} completados`,
+                'Los mensajes que no se pudieron mover siguen seleccionados.'
+              );
+            }
+          }),
+        },
+      ]
+    );
+  };
+
+  const renderItem = ({ item }: { item: InboxMessage }) => {
+    const isSelected = selectedIds.has(item.id);
+    return (
+      <View style={[styles.card, isSelected && styles.cardSelected]}>
         <TouchableOpacity
-          style={styles.quarantineButton}
-          onPress={() => handleMoveToQuarantine(item)}
+          testID={`message-item-${item.id}`}
+          activeOpacity={0.7}
+          onPress={() => (isSelecting ? selection.toggle(item.id) : toggleExpanded(item.id))}
+          onLongPress={() => selection.toggle(item.id)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: expandedIds.has(item.id), selected: isSelected }}
         >
-          <Text style={styles.buttonText}>⚠️ Mover a Cuarentena</Text>
+          <View style={styles.header}>
+            <View style={styles.senderRow}>
+              {isSelecting && (
+                <View style={[styles.checkbox, isSelected && styles.checkboxChecked]}>
+                  {isSelected && <Text style={styles.checkmark}>✓</Text>}
+                </View>
+              )}
+              <Text style={styles.sender}>{item.phone_number}</Text>
+            </View>
+            <Text style={styles.date}>{new Date(item.timestamp).toLocaleString()}</Text>
+          </View>
+          <Text style={styles.content} numberOfLines={expandedIds.has(item.id) ? undefined : 3}>
+            {item.message_content}
+          </Text>
         </TouchableOpacity>
+        {!isSelecting && (
+          <View style={styles.actions}>
+            <TouchableOpacity
+              style={styles.quarantineButton}
+              onPress={() => handleMoveToQuarantine(item)}
+            >
+              <Text style={styles.buttonText}>⚠️ Mover a Cuarentena</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <View style={styles.container}>
-      <View style={styles.screenHeader}>
-        <Text style={styles.title}>Bandeja de Entrada</Text>
-        <Text style={styles.subtitle}>Mensajes permitidos</Text>
-      </View>
+      {isSelecting ? (
+        <SelectionBar
+          count={selectedIds.size}
+          allSelected={selection.allSelected}
+          onExit={selection.clear}
+          onToggleAll={selection.toggleAll}
+          actions={[
+            { label: 'Eliminar', testID: 'selection-delete', onPress: handleBulkDelete, destructive: true },
+            { label: 'A cuarentena', testID: 'selection-quarantine', onPress: handleBulkMoveToQuarantine },
+          ]}
+        />
+      ) : (
+        <View style={styles.screenHeader}>
+          <Text style={styles.title}>Bandeja de Entrada</Text>
+          <Text style={styles.subtitle}>Mensajes permitidos</Text>
+        </View>
+      )}
 
       {messages.length === 0 ? (
         <View style={styles.emptyContainer}>
@@ -123,7 +237,7 @@ export const InboxScreen: React.FC = () => {
         <FlatList
           data={messages}
           renderItem={renderItem}
-          extraData={expandedIds}
+          extraData={listExtraData}
           keyExtractor={(item) => item.id.toString()}
           contentContainerStyle={styles.list}
           refreshing={false}
@@ -168,6 +282,34 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 2,
     elevation: 2,
+  },
+  cardSelected: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+  },
+  senderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: '#9CA3AF',
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  checkmark: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: 'bold',
   },
   header: {
     flexDirection: 'row',

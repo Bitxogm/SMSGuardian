@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,9 @@ import { URLThreatAnalyzer, URLThreatResult } from '../services/URLThreatAnalyze
 import { PhoneNumberReputationService } from '../services/PhoneNumberReputationService';
 import { APP_CONFIG } from '../config/AppConfig';
 import { ensureGeminiConsent } from '../utils/geminiConsent';
+import { runSequentially } from '../utils/runSequentially';
+import { useMultiSelect } from '../hooks/useMultiSelect';
+import { SelectionBar } from '../components/SelectionBar';
 
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 
@@ -30,6 +33,17 @@ const getDetectedURLs = (sms: QuarantinedSMS): string[] =>
   sms.analyzed_urls && sms.analyzed_urls.length > 0
     ? sms.analyzed_urls
     : SMSAnalysisService.extractURLs(sms.message_content);
+
+// Shared by the per-message "Es Seguro" button and the bulk action so both behave the same.
+// Restore to Inbox first: if this fails the SMS stays in quarantine instead of vanishing.
+const approveQuarantinedSMS = async (sms: QuarantinedSMS): Promise<void> => {
+  await databaseService.addInboxSMS({
+    phoneNumber: sms.phone_number,
+    messageContent: sms.message_content,
+    timestamp: sms.timestamp,
+  });
+  await QuarantineService.markAsReviewed(sms.id, 'approved');
+};
 
 const UNVERIFIED_MESSAGE = '⚠️ No se pudo verificar este enlace. No lo abras si no esperabas el mensaje.';
 
@@ -63,6 +77,10 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
   const [urlAnalysisResults, setUrlAnalysisResults] = useState<{ [key: string]: URLThreatResult }>({});
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const modalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messageIds = useMemo(() => quarantinedSMS.map(m => m.id), [quarantinedSMS]);
+  const selection = useMultiSelect(messageIds);
+  const { selectedIds, isSelecting } = selection;
+  const bulkInProgress = useRef(false);
 
   const isFocused = useIsFocused(); // Hook to detect focus
   const navigation = useNavigation<any>(); // Initializing navigation hook
@@ -93,6 +111,79 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
     }
   };
 
+  const selectedMessages = () => quarantinedSMS.filter(m => selectedIds.has(m.id));
+
+  const runExclusive = async (work: () => Promise<void>) => {
+    if (bulkInProgress.current) return;
+    bulkInProgress.current = true;
+    try {
+      await work();
+    } finally {
+      bulkInProgress.current = false;
+    }
+  };
+
+  const handleBulkDelete = () => {
+    const ids = selectedMessages().map(m => m.id);
+    if (ids.length === 0) return;
+    Alert.alert(
+      'Eliminar mensajes',
+      `¿Eliminar ${ids.length} mensajes? Esta acción no se puede deshacer.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => runExclusive(async () => {
+            try {
+              await QuarantineService.deleteQuarantinedSMSBatch(ids);
+            } catch (error) {
+              Alert.alert('Error', 'No se pudieron eliminar los mensajes.');
+              return;
+            }
+            selection.clear();
+            loadQuarantinedSMS();
+            DeviceEventEmitter.emit('STATS_UPDATED');
+          }),
+        },
+      ]
+    );
+  };
+
+  const handleBulkApprove = () => {
+    const targets = selectedMessages();
+    if (targets.length === 0) return;
+    Alert.alert(
+      'Marcar como seguros',
+      `¿Marcar ${targets.length} mensajes como seguros y moverlos a la Bandeja?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Es seguro',
+          onPress: () => runExclusive(async () => {
+            const failed = await runSequentially(targets, approveQuarantinedSMS);
+            const completed = targets.length - failed.length;
+            if (failed.length === 0) {
+              selection.clear();
+            } else {
+              selection.select(failed.map(m => m.id));
+            }
+            loadQuarantinedSMS();
+            if (completed > 0) {
+              DeviceEventEmitter.emit('STATS_UPDATED');
+            }
+            if (failed.length > 0) {
+              Alert.alert(
+                `${completed} de ${targets.length} completados`,
+                'Los mensajes que no se pudieron mover a la Bandeja siguen seleccionados.'
+              );
+            }
+          }),
+        },
+      ]
+    );
+  };
+
   const formatDate = (timestamp: number): string => {
     return new Date(timestamp).toLocaleString('es-ES');
   };
@@ -112,29 +203,18 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
           'SMS eliminado',
           'El mensaje se ha eliminado de SMSGuardian. El SMS original en la bandeja del sistema no se modifica.'
         );
+      } else if (action === 'approved') {
+        await approveQuarantinedSMS(selectedSMS);
+        DeviceEventEmitter.emit('STATS_UPDATED');
+        Alert.alert('SMS aprobado', 'El mensaje se ha marcado como seguro');
       } else {
-        if (action === 'approved') {
-          // Restore to Inbox first: if this fails the SMS stays in quarantine instead of vanishing
-          await databaseService.addInboxSMS({
-            phoneNumber: selectedSMS.phone_number,
-            messageContent: selectedSMS.message_content,
-            timestamp: selectedSMS.timestamp,
-          });
-        }
-
         await QuarantineService.markAsReviewed(selectedSMS.id, action);
-
-        if (action === 'blocked_number') {
-          await databaseService.addSpamNumber(
-            selectedSMS.phone_number,
-            'scam',
-            'manual'
-          );
-          Alert.alert('Número bloqueado', 'El número ha sido añadido a la lista negra');
-        } else if (action === 'approved') {
-          DeviceEventEmitter.emit('STATS_UPDATED');
-          Alert.alert('SMS aprobado', 'El mensaje se ha marcado como seguro');
-        }
+        await databaseService.addSpamNumber(
+          selectedSMS.phone_number,
+          'scam',
+          'manual'
+        );
+        Alert.alert('Número bloqueado', 'El número ha sido añadido a la lista negra');
       }
 
       setShowPreview(false);
@@ -317,37 +397,50 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
     return <View style={styles.badgeContainer}>{badges}</View>;
   };
 
-  const renderQuarantinedMessage = ({ item }: { item: QuarantinedSMS }) => (
-    <TouchableOpacity
-      style={styles.messageCard}
-      onPress={() => showSMSPreview(item)}
-    >
-      <View style={styles.messageHeader}>
-        <View>
-          <Text style={styles.phoneNumber}>{item.phone_number}</Text>
-          {renderReputationBadge(item.phone_number)}
+  const renderQuarantinedMessage = ({ item }: { item: QuarantinedSMS }) => {
+    const isSelected = selectedIds.has(item.id);
+    return (
+      <TouchableOpacity
+        testID={`message-item-${item.id}`}
+        style={[styles.messageCard, isSelected && styles.messageCardSelected]}
+        onPress={() => (isSelecting ? selection.toggle(item.id) : showSMSPreview(item))}
+        onLongPress={() => selection.toggle(item.id)}
+        accessibilityState={{ selected: isSelected }}
+      >
+        <View style={styles.messageHeader}>
+          <View style={styles.senderRow}>
+            {isSelecting && (
+              <View style={[styles.checkbox, isSelected && styles.checkboxChecked]}>
+                {isSelected && <Text style={styles.checkmark}>✓</Text>}
+              </View>
+            )}
+            <View>
+              <Text style={styles.phoneNumber}>{item.phone_number}</Text>
+              {renderReputationBadge(item.phone_number)}
+            </View>
+          </View>
+          <Text style={styles.timestamp}>{formatDate(item.timestamp)}</Text>
         </View>
-        <Text style={styles.timestamp}>{formatDate(item.timestamp)}</Text>
-      </View>
 
-      <Text style={styles.previewContent} numberOfLines={2}>
-        {item.message_content.length > 50
-          ? item.message_content.substring(0, 50) + '...'
-          : item.message_content
-        }
-      </Text>
-
-      <View style={styles.threatInfo}>
-        <Text style={[
-          styles.threatLevel,
-          item.threat_level === 'malicious' ? styles.threatLevelMalicious : styles.threatLevelWarning
-        ]}>
-          {item.threat_level}
+        <Text style={styles.previewContent} numberOfLines={2}>
+          {item.message_content.length > 50
+            ? item.message_content.substring(0, 50) + '...'
+            : item.message_content
+          }
         </Text>
-        <Text style={styles.tapToReview}>Toca para revisar</Text>
-      </View>
-    </TouchableOpacity>
-  );
+
+        <View style={styles.threatInfo}>
+          <Text style={[
+            styles.threatLevel,
+            item.threat_level === 'malicious' ? styles.threatLevelMalicious : styles.threatLevelWarning
+          ]}>
+            {item.threat_level}
+          </Text>
+          {!isSelecting && <Text style={styles.tapToReview}>Toca para revisar</Text>}
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   const getAnalysisStatusColor = (result: URLThreatResult) => {
     if (result.verdict === 'malicious') {
@@ -567,43 +660,57 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <View style={styles.headerLeft}>
-            <TouchableOpacity onPress={onNavigateBack} style={styles.backButtonContainer}>
-              <Text style={styles.backButton}>← Volver</Text>
-            </TouchableOpacity>
-            <View>
-              <Text style={styles.title}>SMS en Cuarentena</Text>
-              <Text style={styles.subtitle}>
-                {quarantinedSMS.length} mensajes esperando revisión
-              </Text>
+      {isSelecting ? (
+        <SelectionBar
+          count={selectedIds.size}
+          allSelected={selection.allSelected}
+          onExit={selection.clear}
+          onToggleAll={selection.toggleAll}
+          actions={[
+            { label: 'Eliminar', testID: 'selection-delete', onPress: handleBulkDelete, destructive: true },
+            { label: 'Es seguro', testID: 'selection-approve', onPress: handleBulkApprove },
+          ]}
+        />
+      ) : (
+        <View style={styles.header}>
+          <View style={styles.headerRow}>
+            <View style={styles.headerLeft}>
+              <TouchableOpacity onPress={onNavigateBack} style={styles.backButtonContainer}>
+                <Text style={styles.backButton}>← Volver</Text>
+              </TouchableOpacity>
+              <View>
+                <Text style={styles.title}>SMS en Cuarentena</Text>
+                <Text style={styles.subtitle}>
+                  {quarantinedSMS.length} mensajes esperando revisión
+                </Text>
+              </View>
             </View>
-          </View>
 
-          {/* Test data button: development builds only */}
-          {__DEV__ && (
-            <TouchableOpacity
-              style={styles.testButton}
-              onPress={async () => {
-                try {
-                  await databaseService.addTestQuarantineMessages();
-                  await loadQuarantinedSMS();
-                  Alert.alert('Datos de Prueba', '✅ Se han inyectado 3 mensajes de prueba.');
-                } catch (e) {
-                  Alert.alert('Error', 'No se pudieron inyectar los datos.');
-                }
-              }}
-            >
-              <Text style={styles.testButtonText}>⚡ TEST</Text>
-            </TouchableOpacity>
-          )}
+            {/* Test data button: development builds only */}
+            {__DEV__ && (
+              <TouchableOpacity
+                style={styles.testButton}
+                onPress={async () => {
+                  try {
+                    await databaseService.addTestQuarantineMessages();
+                    await loadQuarantinedSMS();
+                    Alert.alert('Datos de Prueba', '✅ Se han inyectado 3 mensajes de prueba.');
+                  } catch (e) {
+                    Alert.alert('Error', 'No se pudieron inyectar los datos.');
+                  }
+                }}
+              >
+                <Text style={styles.testButtonText}>⚡ TEST</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
-      </View>
+      )}
 
       <FlatList
         data={quarantinedSMS}
         renderItem={renderQuarantinedMessage}
+        extraData={selectedIds}
         keyExtractor={(item) => item.id.toString()}
         style={styles.list}
         refreshing={false}
@@ -652,6 +759,33 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FCA5A5',
     backgroundColor: '#FEF2F2',
+  },
+  messageCardSelected: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#2563EB',
+  },
+  senderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: '#9CA3AF',
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  checkmark: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: 'bold',
   },
   messageHeader: {
     flexDirection: 'row',
