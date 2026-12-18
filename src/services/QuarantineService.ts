@@ -52,6 +52,10 @@ export class QuarantineService {
     await databaseService.deleteQuarantinedSMS(id);
   }
 
+  static async deleteQuarantinedSMSBatch(ids: number[]): Promise<void> {
+    await databaseService.deleteQuarantinedSMSBatch(ids);
+  }
+
   static async getQuarantinedCount(): Promise<number> {
     try {
       return await databaseService.getQuarantinedCount();

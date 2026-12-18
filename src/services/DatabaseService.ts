@@ -5,6 +5,9 @@ import { SMSMessage, SpamNumber } from '../types/SMS';
 SQLite.DEBUG(true);
 SQLite.enablePromise(true);
 
+// Older SQLite builds bundled with Android cap bound parameters at 999 per statement
+const BULK_DELETE_CHUNK_SIZE = 500;
+
 class DatabaseService {
   private database: SQLiteDatabase | null = null;
 
@@ -672,6 +675,30 @@ class DatabaseService {
 
     await this.database.executeSql('DELETE FROM quarantined_sms WHERE id = ?', [id]);
   }
+
+  async deleteQuarantinedSMSBatch(ids: number[]): Promise<void> {
+    await this.deleteRowsById('quarantined_sms', ids);
+  }
+
+  // All-or-nothing: every chunk runs in one transaction, so a failed chunk rolls back the others.
+  private async deleteRowsById(table: 'inbox' | 'quarantined_sms', ids: number[]): Promise<void> {
+    const uniqueIds = Array.from(new Set(ids));
+    if (uniqueIds.length === 0) return;
+    if (!this.database) throw new Error('Database not initialized');
+
+    const chunks: number[][] = [];
+    for (let i = 0; i < uniqueIds.length; i += BULK_DELETE_CHUNK_SIZE) {
+      chunks.push(uniqueIds.slice(i, i + BULK_DELETE_CHUNK_SIZE));
+    }
+
+    // Queue every statement synchronously: awaiting inside the callback yields the event loop and
+    // the plugin may finalize the transaction before the remaining statements are added.
+    await this.database.transaction(tx => {
+      for (const chunk of chunks) {
+        tx.executeSql(`DELETE FROM ${table} WHERE id IN (${chunk.map(() => '?').join(', ')})`, chunk);
+      }
+    });
+  }
   async isNumberBlacklisted(phoneNumber: string): Promise<boolean> {
     if (!this.database) return false;
     try {
@@ -781,6 +808,11 @@ class DatabaseService {
       throw error;
     }
   }
+
+  async deleteInboxMessages(ids: number[]): Promise<void> {
+    await this.deleteRowsById('inbox', ids);
+  }
+
   async addTestQuarantineMessages(): Promise<void> {
     if (!this.database) return;
 
