@@ -88,6 +88,17 @@ public class SMSModule extends ReactContextBaseJavaModule {
         }
     }
 
+    /** Lets the UI show whether SMSGuardian currently holds the default SMS app role. */
+    @ReactMethod
+    public void checkIsDefaultSmsApp(Promise promise) {
+        try {
+            promise.resolve(isDefaultSmsApp(getReactApplicationContext()));
+        } catch (Exception e) {
+            Log.e(TAG, "Could not check the default SMS app", e);
+            promise.resolve(false);
+        }
+    }
+
     @ReactMethod
     public void showNotification(String phoneNumber, String messageBody, double timestamp) {
         try {

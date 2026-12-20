@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform, Alert } from 'react-native';
+import { PermissionsAndroid, Platform, Alert, Linking, NativeModules } from 'react-native';
 
 export class PermissionsService {
   static async requestSMSPermissions(): Promise<boolean> {
@@ -26,7 +26,8 @@ export class PermissionsService {
         Alert.alert(
           'Permisos Requeridos',
           'SMS Guardian necesita permisos de SMS y contactos para funcionar correctamente.',
-          [{ text: 'OK' }]
+          // Android stops showing its dialog after repeated denials: settings is then the only way
+          [{ text: 'Ahora no', style: 'cancel' }, { text: 'Abrir ajustes', onPress: () => Linking.openSettings() }]
         );
       }
 
@@ -48,6 +49,17 @@ export class PermissionsService {
       return receiveGranted && readGranted && contactsGranted;
     } catch (error) {
       console.error('Error checking SMS permissions:', error);
+      return false;
+    }
+  }
+
+  static async isDefaultSmsApp(): Promise<boolean> {
+    if (Platform.OS !== 'android') return false;
+
+    try {
+      return await NativeModules.SMSModule.checkIsDefaultSmsApp();
+    } catch (error) {
+      console.error('Error checking default SMS app:', error);
       return false;
     }
   }

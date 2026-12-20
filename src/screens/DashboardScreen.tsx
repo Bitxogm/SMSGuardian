@@ -1,279 +1,368 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, DeviceEventEmitter, TouchableOpacity, Alert } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  AppState,
+  DeviceEventEmitter,
+  Linking,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { databaseService } from '../services/DatabaseService';
 import { PermissionsService } from '../services/PermissionsService';
-import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { TabParamList } from '../navigation/types';
+import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
-interface Stats {
-  blockedSMS: number;
+type DebugStats = Awaited<ReturnType<typeof databaseService.getDebugStats>>;
+type DashboardNavigationProp = BottomTabNavigationProp<TabParamList, 'Dashboard'>;
+
+interface DashboardData {
+  hasPermissions: boolean;
+  isDefaultSmsApp: boolean;
+  quarantined: number;
+  blocked: number;
   spamNumbers: number;
-  protectionLevel: string;
-  lastUpdate: string;
-  dbStatus: {
-    isConnected: boolean;
-    spamRules: number;
-    inboxCount: number;
-    blockedCount: number;
-  };
+  debug: DebugStats | null;
 }
 
-type DashboardNavigationProp = BottomTabNavigationProp<TabParamList, 'Dashboard'>;
+const DEFAULT_APPS_SETTINGS = 'android.settings.MANAGE_DEFAULT_APPS_SETTINGS';
 
 export const DashboardScreen: React.FC = () => {
   const navigation = useNavigation<DashboardNavigationProp>();
-  const [stats, setStats] = useState<Stats>({
-    blockedSMS: 0,
-    spamNumbers: 0,
-    protectionLevel: 'balanced',
-    lastUpdate: new Date().toLocaleTimeString(), // Initialized
-    dbStatus: { isConnected: false, spamRules: 0, inboxCount: 0, blockedCount: 0 } // Initialized
-  });
+  const { scheme, preference, toggleScheme, setPreference } = useTheme();
+  const styles = useStyles();
+  const [data, setData] = useState<DashboardData | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [hasPermissions, isDefaultSmsApp, quarantined, blocked, spamNumbers, debug] = await Promise.all([
+        PermissionsService.checkSMSPermissions(),
+        PermissionsService.isDefaultSmsApp(),
+        databaseService.getQuarantinedCount(),
+        databaseService.getBlockedSMSCount(),
+        databaseService.getSpamNumbersCount(),
+        __DEV__ ? databaseService.getDebugStats() : null,
+      ]);
+      setData({ hasPermissions, isDefaultSmsApp, quarantined, blocked, spamNumbers, debug });
+    } catch (error) {
+      console.error('Error loading dashboard:', error);
+    }
+  }, []);
 
   useEffect(() => {
-    const loadData = async () => {
-      try {
-        await fetchStats();
-
-        // Setup listeners
-        const focusListener = navigation.addListener('focus', fetchStats);
-        const statsListener = DeviceEventEmitter.addListener('STATS_UPDATED', fetchStats);
-        const blockListener = DeviceEventEmitter.addListener('SMS_BLOCKED', fetchStats);
-
-        return () => {
-          focusListener();
-          statsListener.remove();
-          blockListener.remove();
-        };
-      } catch (error) {
-        console.error('Initial Load Failed:', error);
-      }
+    refresh();
+    const removeFocus = navigation.addListener('focus', refresh);
+    const subscriptions = [
+      DeviceEventEmitter.addListener('STATS_UPDATED', refresh),
+      DeviceEventEmitter.addListener('SMS_BLOCKED', refresh),
+      // Coming back from Android settings does not fire a navigation focus event
+      AppState.addEventListener('change', state => {
+        if (state === 'active') refresh();
+      }),
+    ];
+    return () => {
+      removeFocus();
+      subscriptions.forEach(subscription => subscription.remove());
     };
-    loadData();
-  }, [navigation]);
+  }, [navigation, refresh]);
 
-  const fetchStats = async () => {
-    try {
-      const blockedCount = await databaseService.getBlockedSMSCount();
-      const protectionLevel = await databaseService.getSetting('protection_level', 'balanced');
-      const spamCount = await databaseService.getSpamNumbersCount();
-      const debugStats = await databaseService.getDebugStats(); // Added
-
-      setStats({
-        blockedSMS: blockedCount,
-        spamNumbers: spamCount,
-        protectionLevel,
-        lastUpdate: new Date().toLocaleTimeString(), // Added
-        dbStatus: debugStats // Added
-      });
-    } catch (error) {
-      console.error('Error fetching stats:', error); // Modified error message
-    }
+  const grantPermissions = async () => {
+    await PermissionsService.requestSMSPermissions();
+    await refresh();
   };
 
-  const checkPermissions = async () => {
-    const hasPermissions = await PermissionsService.checkSMSPermissions();
-
-    if (hasPermissions) {
-      Alert.alert('Permisos SMS', 'Permisos concedidos correctamente');
-    } else {
-      Alert.alert(
-        'Permisos SMS',
-        'Algunos permisos están denegados. La app puede no funcionar correctamente.',
-        [
-          { text: 'Entendido' },
-          {
-            text: 'Configurar',
-            onPress: async () => {
-              await PermissionsService.requestSMSPermissions();
-            }
-          }
-        ]
-      );
-    }
-  };
-
-  const requestDefaultSMSApp = () => {
+  const configureDefaultSmsApp = () => {
     Alert.alert(
       'Configurar como App SMS',
-      'Para un bloqueo más efectivo, configura SMS Guardian como aplicación de mensajes por defecto en la configuración de Android.',
+      'En la pantalla de Android, entra en "App de SMS" y selecciona SMS Guardian.',
       [
-        { text: 'Cancelar' },
+        { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Configurar',
-          onPress: () => {
-            Alert.alert(
-              'Configuración',
-              'Ve a Configuración > Apps > Apps por defecto > App de SMS y selecciona SMS Guardian'
-            );
-          }
-        }
+          text: 'Abrir ajustes',
+          onPress: async () => {
+            try {
+              await Linking.sendIntent(DEFAULT_APPS_SETTINGS);
+            } catch (error) {
+              console.error('Could not open default apps settings:', error);
+              Alert.alert(
+                'Configuración',
+                'Ve a Configuración > Apps > Apps por defecto > App de SMS y selecciona SMS Guardian'
+              );
+            }
+          },
+        },
       ]
     );
   };
 
+  const followSystemTheme = async () => {
+    await setPreference('system');
+    Alert.alert('Tema', 'La app vuelve a seguir el tema del sistema.');
+  };
+
+  const renderStatus = () => {
+    if (!data) return null;
+
+    if (!data.hasPermissions) {
+      return (
+        <View style={[styles.statusCard, styles.statusDanger]} testID="status-card">
+          <Text style={[styles.statusTitle, styles.statusTextDanger]}>Sin protección</Text>
+          <Text style={[styles.statusText, styles.statusTextDanger]}>
+            Faltan permisos de SMS o contactos. SMS Guardian no puede analizar tus mensajes.
+          </Text>
+          <TouchableOpacity
+            testID="status-action"
+            style={styles.statusButton}
+            onPress={grantPermissions}
+            accessibilityRole="button"
+          >
+            <Text style={styles.statusButtonText}>Conceder permisos</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    if (!data.isDefaultSmsApp) {
+      return (
+        <View style={[styles.statusCard, styles.statusWarning]} testID="status-card">
+          <Text style={[styles.statusTitle, styles.statusTextWarning]}>Protección parcial</Text>
+          <Text style={[styles.statusText, styles.statusTextWarning]}>
+            SMS Guardian analiza cada mensaje, pero no es tu app de SMS: los peligrosos también llegan a la otra app.
+          </Text>
+          <TouchableOpacity
+            testID="status-action"
+            style={styles.statusButton}
+            onPress={configureDefaultSmsApp}
+            accessibilityRole="button"
+          >
+            <Text style={styles.statusButtonText}>Configurar app de SMS</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    return (
+      <View style={[styles.statusCard, styles.statusSuccess]} testID="status-card">
+        <Text style={[styles.statusTitle, styles.statusTextSuccess]}>Protegido</Text>
+        <Text style={[styles.statusText, styles.statusTextSuccess]}>
+          Permisos concedidos y SMS Guardian es tu app de SMS.
+        </Text>
+      </View>
+    );
+  };
+
+  const renderQuarantine = () => {
+    if (!data) return null;
+    const { quarantined } = data;
+    const pending = quarantined > 0;
+    return (
+      <TouchableOpacity
+        testID="quarantine-card"
+        style={[styles.card, styles.quarantineCard, pending && styles.quarantinePending]}
+        onPress={() => navigation.navigate('Quarantine')}
+        accessibilityRole="button"
+      >
+        <View style={styles.quarantineInfo}>
+          <Text style={styles.cardTitle}>
+            {pending
+              ? `${quarantined} ${quarantined === 1 ? 'mensaje' : 'mensajes'} por revisar`
+              : 'Nada por revisar'}
+          </Text>
+          <Text style={styles.cardText}>{pending ? 'Toca para ver la cuarentena' : 'La cuarentena está vacía'}</Text>
+        </View>
+        <Text style={styles.chevron}>›</Text>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderCounter = (testID: string, value: number, label: string, target: 'Blocked' | 'Blacklist') => (
+    <TouchableOpacity
+      testID={testID}
+      style={[styles.card, styles.counter]}
+      onPress={() => navigation.navigate(target)}
+      accessibilityRole="button"
+    >
+      <Text style={styles.counterValue}>{value.toLocaleString('es-ES')}</Text>
+      <Text style={styles.cardText}>{label} ›</Text>
+    </TouchableOpacity>
+  );
+
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+    <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>SMS Guardian</Text>
-        <Text style={styles.subtitle}>Protección anti-spam activa</Text>
+        <TouchableOpacity
+          testID="theme-toggle"
+          style={styles.themeToggle}
+          onPress={toggleScheme}
+          onLongPress={followSystemTheme}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: scheme === 'dark' }}
+          accessibilityLabel="Modo noche"
+          accessibilityHint={preference === 'system' ? undefined : 'Mantén pulsado para seguir el tema del sistema'}
+        >
+          <Text style={styles.themeToggleText}>{scheme === 'dark' ? '🌙 Noche' : '☀️ Día'}</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* DEBUG CARD */}
-      <View style={[styles.statCard, { backgroundColor: stats.dbStatus?.isConnected ? '#ECFDF5' : '#FEF2F2', borderColor: stats.dbStatus?.isConnected ? '#10B981' : '#EF4444', borderWidth: 1, marginBottom: 16, marginHorizontal: 16 }]}>
-        <Text style={[styles.statLabel, { color: stats.dbStatus?.isConnected ? '#047857' : '#B91C1C', fontSize: 16, fontWeight: 'bold' }]}>
-          {stats.dbStatus?.isConnected ? '🟢 Base de Datos: CONECTADA' : '🔴 Base de Datos: ERROR'}
-        </Text>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
-          <Text style={{ color: '#333' }}>Spam: {stats.dbStatus?.spamRules || 0}</Text>
-          <Text style={{ color: '#333' }}>Inbox: {stats.dbStatus?.inboxCount || 0}</Text>
-          <Text style={{ color: '#333' }}>Bloq: {stats.dbStatus?.blockedCount || 0}</Text>
-        </View>
-        <Text style={{ fontSize: 10, color: '#999', marginTop: 5 }}>Updated: {stats.lastUpdate}</Text>
-      </View>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {renderStatus()}
+        {renderQuarantine()}
+        {data && (
+          <View style={styles.counters}>
+            {renderCounter('blocked-counter', data.blocked, 'SMS bloqueados', 'Blocked')}
+            {renderCounter('spam-counter', data.spamNumbers, 'Números spam', 'Blacklist')}
+          </View>
+        )}
 
-      <View style={styles.statsContainer}>
-        <View style={[styles.statCard, { backgroundColor: '#FEF2F2' }]}>
-          <Text style={[styles.statNumber, { color: '#DC2626' }]}>
-            {stats.blockedSMS}
+        {/* Database diagnostics: development builds only */}
+        {__DEV__ && data?.debug && (
+          <Text style={styles.debug} testID="debug-stats">
+            {`DEV · BD ${data.debug.isConnected ? 'conectada' : 'ERROR'} · Spam ${data.debug.spamRules} · Inbox ${data.debug.inboxCount} · Bloq ${data.debug.blockedCount}`}
           </Text>
-          <Text style={[styles.statLabel, { color: '#DC2626' }]}>
-            SMS Bloqueados
-          </Text>
-        </View>
-
-        <View style={[styles.statCard, { backgroundColor: '#EFF6FF' }]}>
-          <Text style={[styles.statNumber, { color: '#2563EB' }]}>
-            {stats.spamNumbers.toLocaleString()}
-          </Text>
-          <Text style={[styles.statLabel, { color: '#2563EB' }]}>
-            Números Spam
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.protectionStatus}>
-        <Text style={styles.protectionTitle}>Estado: Protegido</Text>
-        <Text style={styles.protectionLevel}>Nivel: {stats.protectionLevel}</Text>
-      </View>
-
-      <View style={styles.buttonContainer}>
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: '#DC2626' }]}
-          onPress={() => navigation.navigate('Blacklist')}
-        >
-          <Text style={styles.buttonText}>Gestionar Números Spam</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: '#10B981' }]}
-          onPress={checkPermissions}
-        >
-          <Text style={styles.buttonText}>Verificar Permisos</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: '#2563EB' }]}
-          onPress={requestDefaultSMSApp}
-        >
-          <Text style={styles.buttonText}>Configurar App SMS</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: '#8B5CF6' }]}
-          onPress={() => navigation.navigate('Whitelist')}
-        >
-          <Text style={styles.buttonText}>Gestionar Whitelist</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: '#F59E0B' }]}
-          onPress={() => navigation.navigate('Quarantine')}
-        >
-          <Text style={styles.buttonText}>Ver SMS en Cuarentena</Text>
-        </TouchableOpacity>
-      </View>
-    </ScrollView>
+        )}
+      </ScrollView>
+    </View>
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 32,
-    backgroundColor: '#FFFFFF',
-    marginBottom: 16,
+    padding: 20,
+    backgroundColor: c.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: c.border,
   },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
-  subtitle: {
-    fontSize: 16,
-    color: '#6B7280',
-    marginTop: 8,
+  themeToggle: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: c.border,
+    backgroundColor: c.background,
   },
-  statsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    marginBottom: 16,
+  themeToggleText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: c.text,
   },
-  statCard: {
-    flex: 1,
-    alignItems: 'center',
+  content: {
     padding: 16,
-    marginHorizontal: 4,
+  },
+  statusCard: {
+    padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    marginBottom: 12,
   },
-  statNumber: {
-    fontSize: 24,
+  statusSuccess: {
+    backgroundColor: c.successBg,
+    borderColor: c.successBorder,
+  },
+  statusWarning: {
+    backgroundColor: c.warningBg,
+    borderColor: c.warningBorder,
+  },
+  statusDanger: {
+    backgroundColor: c.dangerBg,
+    borderColor: c.dangerBorder,
+  },
+  statusTitle: {
+    fontSize: 18,
     fontWeight: 'bold',
   },
-  statLabel: {
-    fontSize: 12,
+  statusText: {
+    fontSize: 14,
+    lineHeight: 20,
     marginTop: 4,
-    textAlign: 'center',
   },
-  protectionStatus: {
-    backgroundColor: '#ECFDF5',
-    margin: 16,
+  statusTextSuccess: {
+    color: c.successText,
+  },
+  statusTextWarning: {
+    color: c.warningText,
+  },
+  statusTextDanger: {
+    color: c.dangerText,
+  },
+  statusButton: {
+    alignSelf: 'flex-start',
+    marginTop: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: c.primary,
+  },
+  statusButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: c.onSolid,
+  },
+  card: {
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#D1FAE5',
+    borderColor: c.border,
+    backgroundColor: c.surface,
   },
-  protectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#065F46',
+  cardTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: c.text,
   },
-  protectionLevel: {
+  cardText: {
     fontSize: 14,
-    color: '#047857',
+    color: c.textMuted,
     marginTop: 4,
   },
-  buttonContainer: {
-    paddingHorizontal: 16,
-    paddingBottom: 20,
-  },
-  actionButton: {
-    padding: 16,
-    borderRadius: 8,
+  quarantineCard: {
+    flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 12,
   },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
+  quarantinePending: {
+    borderColor: c.dangerBorderStrong,
   },
-});
+  quarantineInfo: {
+    flex: 1,
+  },
+  chevron: {
+    fontSize: 24,
+    color: c.textMuted,
+    marginLeft: 12,
+  },
+  counters: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  counter: {
+    flex: 1,
+  },
+  counterValue: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: c.text,
+  },
+  debug: {
+    fontSize: 11,
+    color: c.textMuted,
+    textAlign: 'center',
+    marginTop: 16,
+  },
+}));
