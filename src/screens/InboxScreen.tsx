@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { runSequentially } from '../utils/runSequentially';
 import { SelectionBar } from '../components/SelectionBar';
+import { createThemedStyles } from '../theme/ThemeContext';
 
 interface InboxMessage {
   id: number;
@@ -32,6 +33,7 @@ const moveInboxMessageToQuarantine = async (msg: InboxMessage): Promise<void> =>
 };
 
 export const InboxScreen: React.FC = () => {
+  const styles = useStyles();
   const [messages, setMessages] = useState<InboxMessage[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const messageIds = useMemo(() => messages.map(m => m.id), [messages]);
@@ -248,45 +250,45 @@ export const InboxScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   screenHeader: {
     padding: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: c.border,
   },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   subtitle: {
     fontSize: 14,
-    color: '#6B7280',
+    color: c.textMuted,
     marginTop: 4,
   },
   list: {
     padding: 16,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
-    shadowColor: '#000',
+    shadowColor: c.shadow,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.1,
     shadowRadius: 2,
     elevation: 2,
   },
   cardSelected: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: c.infoBg,
     borderWidth: 1,
-    borderColor: '#93C5FD',
+    borderColor: c.infoBorderStrong,
   },
   senderRow: {
     flexDirection: 'row',
@@ -297,17 +299,17 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 4,
     borderWidth: 2,
-    borderColor: '#9CA3AF',
+    borderColor: c.controlBorder,
     marginRight: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkboxChecked: {
-    backgroundColor: '#2563EB',
-    borderColor: '#2563EB',
+    backgroundColor: c.primary,
+    borderColor: c.infoBorderStrong,
   },
   checkmark: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontSize: 12,
     fontWeight: 'bold',
   },
@@ -319,15 +321,15 @@ const styles = StyleSheet.create({
   sender: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#1F2937',
+    color: c.text,
   },
   date: {
     fontSize: 12,
-    color: '#9CA3AF',
+    color: c.textMuted,
   },
   content: {
     fontSize: 14,
-    color: '#4B5563',
+    color: c.textSecondary,
     lineHeight: 20,
     marginBottom: 12,
   },
@@ -335,19 +337,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    borderTopColor: c.border,
     paddingTop: 12,
   },
   quarantineButton: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: c.dangerBg,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: c.dangerBorder,
   },
   buttonText: {
-    color: '#DC2626',
+    color: c.dangerText,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -358,7 +360,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   emptyText: {
-    color: '#9CA3AF',
+    color: c.textMuted,
     fontSize: 16,
   },
-});
+}));

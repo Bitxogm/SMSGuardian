@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { createThemedStyles } from '../theme/ThemeContext';
 
 export interface SelectionAction {
   label: string;
@@ -18,49 +19,52 @@ interface Props {
 }
 
 /** Top bar shown while a list is in multi-select mode. */
-export const SelectionBar: React.FC<Props> = ({ count, allSelected, onExit, onToggleAll, actions, disabled }) => (
-  <View style={styles.bar} testID="selection-bar">
-    <View style={styles.row}>
-      <TouchableOpacity
-        testID="selection-exit"
-        onPress={onExit}
-        style={styles.exitButton}
-        accessibilityRole="button"
-        accessibilityLabel="Salir de la selección"
-      >
-        <Text style={styles.exitText}>✕</Text>
-      </TouchableOpacity>
-      <Text style={styles.count} testID="selection-count">{`${count} seleccionados`}</Text>
-      <TouchableOpacity testID="selection-all" onPress={onToggleAll} accessibilityRole="button" disabled={disabled}>
-        <Text style={styles.toggleAllText}>{allSelected ? 'Quitar selección' : 'Seleccionar todo'}</Text>
-      </TouchableOpacity>
-    </View>
-    <View style={styles.actions}>
-      {actions.map(action => (
+export const SelectionBar: React.FC<Props> = ({ count, allSelected, onExit, onToggleAll, actions, disabled }) => {
+  const styles = useStyles();
+  return (
+    <View style={styles.bar} testID="selection-bar">
+      <View style={styles.row}>
         <TouchableOpacity
-          key={action.testID}
-          testID={action.testID}
-          onPress={action.onPress}
-          disabled={disabled}
+          testID="selection-exit"
+          onPress={onExit}
+          style={styles.exitButton}
           accessibilityRole="button"
-          style={[styles.actionButton, action.destructive ? styles.actionDestructive : styles.actionDefault]}
+          accessibilityLabel="Salir de la selección"
         >
-          <Text style={[styles.actionText, action.destructive ? styles.actionTextDestructive : styles.actionTextDefault]}>
-            {action.label}
-          </Text>
+          <Text style={styles.exitText}>✕</Text>
         </TouchableOpacity>
-      ))}
+        <Text style={styles.count} testID="selection-count">{`${count} seleccionados`}</Text>
+        <TouchableOpacity testID="selection-all" onPress={onToggleAll} accessibilityRole="button" disabled={disabled}>
+          <Text style={styles.toggleAllText}>{allSelected ? 'Quitar selección' : 'Seleccionar todo'}</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={styles.actions}>
+        {actions.map(action => (
+          <TouchableOpacity
+            key={action.testID}
+            testID={action.testID}
+            onPress={action.onPress}
+            disabled={disabled}
+            accessibilityRole="button"
+            style={[styles.actionButton, action.destructive ? styles.actionDestructive : styles.actionDefault]}
+          >
+            <Text style={[styles.actionText, action.destructive ? styles.actionTextDestructive : styles.actionTextDefault]}>
+              {action.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
     </View>
-  </View>
-);
+  );
+};
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   bar: {
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: c.infoBg,
     borderBottomWidth: 1,
-    borderBottomColor: '#BFDBFE',
+    borderBottomColor: c.infoBorder,
   },
   row: {
     flexDirection: 'row',
@@ -72,18 +76,18 @@ const styles = StyleSheet.create({
   },
   exitText: {
     fontSize: 20,
-    color: '#1F2937',
+    color: c.text,
   },
   count: {
     flex: 1,
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   toggleAllText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#2563EB',
+    color: c.link,
   },
   actions: {
     flexDirection: 'row',
@@ -98,21 +102,21 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   actionDefault: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#BFDBFE',
+    backgroundColor: c.surface,
+    borderColor: c.infoBorder,
   },
   actionDestructive: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
+    backgroundColor: c.dangerBg,
+    borderColor: c.dangerBorder,
   },
   actionText: {
     fontSize: 13,
     fontWeight: '600',
   },
   actionTextDefault: {
-    color: '#1D4ED8',
+    color: c.link,
   },
   actionTextDestructive: {
-    color: '#DC2626',
+    color: c.dangerText,
   },
-});
+}));

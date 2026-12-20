@@ -1,7 +1,7 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { NavigationContainer } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, Theme } from '@react-navigation/native';
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { InboxScreen } from '../screens/InboxScreen';
 import { WhitelistScreen } from '../screens/WhitelistScreen';
@@ -11,6 +11,7 @@ import { AnalysisChatScreen } from '../screens/AnalysisChatScreen';
 import { BlockedSMSScreen } from '../screens/BlockedSMSScreen';
 import { TabParamList, RootStackParamList } from './types';
 import { Text } from 'react-native';
+import { useTheme } from '../theme/ThemeContext';
 
 const Tab = createBottomTabNavigator<TabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -31,8 +32,6 @@ const screenOptions = ({ route }: { route: any }) => ({
   tabBarIcon: ({ color, size }: { color: string, size: number }) => (
     <TabBarIcon routeName={route.name} color={color} size={size} />
   ),
-  tabBarActiveTintColor: '#2563EB',
-  tabBarInactiveTintColor: 'gray',
 });
 
 const MainTabs = () => {
@@ -60,8 +59,22 @@ const MainTabs = () => {
 };
 
 const AppNavigator = () => {
+  const { scheme, colors } = useTheme();
+  const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
+  const navigationTheme: Theme = {
+    ...base,
+    colors: {
+      ...base.colors,
+      primary: colors.link,
+      background: colors.background,
+      card: colors.surface,
+      text: colors.text,
+      border: colors.border,
+    },
+  };
+
   return (
-    <NavigationContainer>
+    <NavigationContainer theme={navigationTheme}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         <Stack.Screen name="MainTabs" component={MainTabs} />
         <Stack.Screen

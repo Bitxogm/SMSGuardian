@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -6,7 +6,10 @@ import {
   FlatList,
   TouchableOpacity,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { databaseService } from '../services/DatabaseService';
+import { EmptyState } from '../components/EmptyState';
+import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 interface BlockedSMS {
   id: number;
@@ -19,28 +22,22 @@ interface BlockedSMS {
 
 export const BlockedSMSScreen: React.FC = () => {
   const [blockedMessages, setBlockedMessages] = useState<BlockedSMS[]>([]);
+  const isFocused = useIsFocused();
+  const { colors } = useTheme();
+  const styles = useStyles();
 
-  useEffect(() => {
-    loadBlockedMessages();
-  }, []);
-
-  const loadBlockedMessages = async () => {
+  const loadBlockedMessages = useCallback(async () => {
     try {
-      const messages = await getBlockedMessages();
-      setBlockedMessages(messages);
+      setBlockedMessages(await databaseService.getBlockedMessages());
     } catch (error) {
       console.error('Error loading blocked messages:', error);
     }
-  };
+  }, []);
 
-  const getBlockedMessages = async (): Promise<BlockedSMS[]> => {
-  try {
-    return await databaseService.getBlockedMessages();
-  } catch (error) {
-    console.error('Error loading blocked messages:', error);
-    return [];
-  }
-};
+  // The tab stays mounted: reload on focus so neither the list nor its empty state goes stale
+  useEffect(() => {
+    if (isFocused) loadBlockedMessages();
+  }, [isFocused, loadBlockedMessages]);
 
   const formatDate = (timestamp: number): string => {
     return new Date(timestamp).toLocaleString('es-ES');
@@ -59,8 +56,8 @@ export const BlockedSMSScreen: React.FC = () => {
       
       <View style={styles.threatInfo}>
         <Text style={[styles.threatLevel, { 
-          backgroundColor: item.threat_level === 'malicious' ? '#FEE2E2' : '#FEF3E2',
-          color: item.threat_level === 'malicious' ? '#DC2626' : '#D97706'
+          backgroundColor: item.threat_level === 'malicious' ? colors.dangerBgStrong : colors.warningBg,
+          color: item.threat_level === 'malicious' ? colors.dangerText : colors.warningText
         }]}>
           {item.threat_level}
         </Text>
@@ -83,6 +80,13 @@ export const BlockedSMSScreen: React.FC = () => {
         renderItem={renderBlockedMessage}
         keyExtractor={(item) => item.id.toString()}
         style={styles.list}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <EmptyState
+            title="No hay SMS bloqueados"
+            description="Los mensajes que SMS Guardian detecte como maliciosos aparecerán aquí."
+          />
+        }
         refreshing={false}
         onRefresh={loadBlockedMessages}
       />
@@ -90,10 +94,10 @@ export const BlockedSMSScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   header: {
     flexDirection: 'row',
@@ -101,30 +105,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: c.border,
   },
   title: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   refreshButton: {
     fontSize: 16,
-    color: '#2563EB',
+    color: c.link,
     fontWeight: '600',
   },
   list: {
     flex: 1,
   },
+  listContent: {
+    flexGrow: 1,
+  },
   messageCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     margin: 8,
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: c.border,
   },
   messageHeader: {
     flexDirection: 'row',
@@ -134,15 +141,15 @@ const styles = StyleSheet.create({
   phoneNumber: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#111827',
+    color: c.text,
   },
   timestamp: {
     fontSize: 12,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   messageContent: {
     fontSize: 14,
-    color: '#374151',
+    color: c.textSecondary,
     marginBottom: 12,
     lineHeight: 20,
   },
@@ -160,8 +167,8 @@ const styles = StyleSheet.create({
   },
   blockReason: {
     fontSize: 12,
-    color: '#6B7280',
+    color: c.textMuted,
     flex: 1,
     textAlign: 'right',
   },
-});
+}));

@@ -10,8 +10,11 @@ import {
   ScrollView,
 } from 'react-native';
 import { databaseService } from '../services/DatabaseService';
+import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 export const BlacklistScreen: React.FC = () => {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [spamNumbers, setSpamNumbers] = useState<any[]>([]);
   const [showAddSpamModal, setShowAddSpamModal] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -152,6 +155,7 @@ export const BlacklistScreen: React.FC = () => {
               value={phoneNumber}
               onChangeText={setPhoneNumber}
               placeholder="+34600123456"
+              placeholderTextColor={colors.textMuted}
               keyboardType="phone-pad"
               autoFocus={true}
             />
@@ -178,15 +182,15 @@ export const BlacklistScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   header: {
     paddingVertical: 16,
     paddingHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     marginBottom: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -194,18 +198,18 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   addNewButton: {
     marginHorizontal: 16,
-    backgroundColor: '#DC2626',
+    backgroundColor: c.danger,
     padding: 12,
     borderRadius: 8,
     alignItems: 'center',
     marginBottom: 10,
   },
   addNewButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
   },
   listContainer: {
@@ -218,11 +222,11 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#6B7280',
+    color: c.textMuted,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#9CA3AF',
+    color: c.textMuted,
     marginTop: 4,
   },
   spamNumberItem: {
@@ -230,7 +234,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderRadius: 8,
     marginBottom: 8,
   },
@@ -240,11 +244,11 @@ const styles = StyleSheet.create({
   spamNumberPhone: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   spamNumberDetails: {
     fontSize: 12,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   deleteButton: {
     padding: 8,
@@ -254,12 +258,12 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: c.overlay,
     justifyContent: 'center',
     alignItems: 'center',
   },
   modalContent: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     width: '85%',
     padding: 24,
     borderRadius: 16,
@@ -267,21 +271,22 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
     textAlign: 'center',
   },
   modalSubtitle: {
     fontSize: 14,
-    color: '#6B7280',
+    color: c.textMuted,
     textAlign: 'center',
     marginBottom: 16,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#D1D5DB',
+    borderColor: c.border,
     borderRadius: 8,
     padding: 10,
     marginBottom: 16,
+    color: c.text,
   },
   modalFooter: {
     flexDirection: 'row',
@@ -294,17 +299,17 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   cancelButton: {
-    backgroundColor: '#E5E7EB',
+    backgroundColor: c.neutralButton,
   },
   cancelButtonText: {
-    color: '#374151',
+    color: c.textSecondary,
     fontWeight: 'bold',
   },
   confirmButton: {
-    backgroundColor: '#DC2626',
+    backgroundColor: c.danger,
   },
   confirmButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
   },
-});
+}));

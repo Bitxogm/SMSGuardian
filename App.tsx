@@ -5,29 +5,33 @@ import AppNavigator from './src/navigation/AppNavigator';
 import { databaseService } from './src/services/DatabaseService';
 import { SMSInterceptorService } from './src/services/SMSInterceptorService';
 import { ContactsService } from './src/services/ContactsService';
+import { createThemedStyles, ThemeProvider, useTheme } from './src/theme/ThemeContext';
 
-const App: React.FC = () => {
+const AppContent: React.FC = () => {
+  const { scheme, colors, loadStoredPreference } = useTheme();
+  const styles = useStyles();
   const [isInitialized, setIsInitialized] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
 
   useEffect(() => {
-    initializeApp();
-  }, []);
+    const initializeApp = async () => {
+      try {
+        console.log('Initialize App...');
+        await databaseService.initialize();
+        await loadStoredPreference();
+        // Safe to initialize now as it is a stub
+        await ContactsService.initialize();
+        console.log('ContactsService Initialized');
+        await SMSInterceptorService.initialize();
+        setIsInitialized(true);
+      } catch (error) {
+        console.error('Failed to initialize:', error);
+        setInitError(error instanceof Error ? error.message : 'Unknown error');
+      }
+    };
 
-  const initializeApp = async () => {
-    try {
-      console.log('Initialize App...');
-      await databaseService.initialize();
-      // Safe to initialize now as it is a stub
-      await ContactsService.initialize();
-      console.log('ContactsService Initialized');
-      await SMSInterceptorService.initialize();
-      setIsInitialized(true);
-    } catch (error) {
-      console.error('Failed to initialize:', error);
-      setInitError(error instanceof Error ? error.message : 'Unknown error');
-    }
-  };
+    initializeApp();
+  }, [loadStoredPreference]);
 
   if (initError) {
     return (
@@ -57,14 +61,23 @@ const App: React.FC = () => {
   return (
     <SafeAreaProvider>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar
+          barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'}
+          backgroundColor={colors.surface}
+        />
         <AppNavigator />
       </View>
     </SafeAreaProvider>
   );
 };
 
-const styles = StyleSheet.create({
+const App: React.FC = () => (
+  <ThemeProvider>
+    <AppContent />
+  </ThemeProvider>
+);
+
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -72,30 +85,30 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   loadingText: {
     fontSize: 18,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   errorContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FEF2F2',
+    backgroundColor: c.dangerBg,
     padding: 20,
   },
   errorTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#DC2626',
+    color: c.dangerText,
     marginBottom: 10,
   },
   errorText: {
     fontSize: 16,
-    color: '#991B1B',
+    color: c.dangerText,
     textAlign: 'center',
   },
-});
+}));
 
 export default App;

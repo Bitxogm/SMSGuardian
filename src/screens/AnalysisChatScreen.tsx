@@ -14,6 +14,7 @@ import {
 import { RouteProp, useRoute } from '@react-navigation/native';
 import { RootStackParamList } from '../navigation/types';
 import { GeminiService, ChatMessage } from '../services/GeminiService';
+import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 type AnalysisChatScreenRouteProp = RouteProp<RootStackParamList, 'AnalysisChat'>;
 
@@ -24,6 +25,8 @@ interface UIMessage {
 }
 
 export const AnalysisChatScreen = () => {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const route = useRoute<AnalysisChatScreenRouteProp>();
   const { phoneNumber, messageBody } = route.params;
 
@@ -147,7 +150,7 @@ export const AnalysisChatScreen = () => {
 
       {isLoading && (
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="small" color="#2563EB" />
+          <ActivityIndicator size="small" color={colors.link} />
           <Text style={styles.loadingText}>Gemini está escribiendo...</Text>
         </View>
       )}
@@ -158,7 +161,7 @@ export const AnalysisChatScreen = () => {
           value={inputText}
           onChangeText={setInputText}
           placeholder="Pregunta algo sobre el SMS..."
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor={colors.textMuted}
         />
         <TouchableOpacity
           style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]}
@@ -172,10 +175,10 @@ export const AnalysisChatScreen = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   listContent: {
     padding: 16,
@@ -189,14 +192,14 @@ const styles = StyleSheet.create({
   },
   userBubble: {
     alignSelf: 'flex-end',
-    backgroundColor: '#2563EB',
+    backgroundColor: c.primary,
     borderBottomRightRadius: 4,
   },
   aiBubble: {
     alignSelf: 'flex-start',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderBottomLeftRadius: 4,
-    shadowColor: '#000',
+    shadowColor: c.shadow,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 2,
@@ -207,10 +210,10 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   userText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
   },
   aiText: {
-    color: '#1F2937',
+    color: c.text,
   },
   loadingContainer: {
     flexDirection: 'row',
@@ -221,40 +224,40 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     marginLeft: 8,
-    color: '#6B7280',
+    color: c.textMuted,
     fontSize: 12,
   },
   inputContainer: {
     flexDirection: 'row',
     padding: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: c.border,
     alignItems: 'center',
   },
   input: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: c.surfaceMuted,
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 10,
     maxHeight: 100,
-    color: '#1F2937',
+    color: c.text,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: c.border,
   },
   sendButton: {
     marginLeft: 12,
-    backgroundColor: '#2563EB',
+    backgroundColor: c.primary,
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
   sendButtonDisabled: {
-    backgroundColor: '#93C5FD',
+    backgroundColor: c.primaryDisabled,
   },
   sendButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
   },
-});
+}));

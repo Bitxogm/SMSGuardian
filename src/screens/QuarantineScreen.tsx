@@ -21,12 +21,10 @@ import { ensureGeminiConsent } from '../utils/geminiConsent';
 import { runSequentially } from '../utils/runSequentially';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { SelectionBar } from '../components/SelectionBar';
+import { EmptyState } from '../components/EmptyState';
+import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 import { useIsFocused, useNavigation } from '@react-navigation/native';
-
-interface Props {
-  onNavigateBack?: () => void;
-}
 
 // Rows quarantined manually before A1 were stored with analyzed_urls = []
 const getDetectedURLs = (sms: QuarantinedSMS): string[] =>
@@ -70,7 +68,9 @@ const describeVerdict = (result: URLThreatResult): { label: string; message: str
   };
 };
 
-export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
+export const QuarantineScreen: React.FC = () => {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [quarantinedSMS, setQuarantinedSMS] = useState<QuarantinedSMS[]>([]);
   const [selectedSMS, setSelectedSMS] = useState<QuarantinedSMS | null>(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -445,22 +445,22 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
   const getAnalysisStatusColor = (result: URLThreatResult) => {
     if (result.verdict === 'malicious') {
       return {
-        backgroundColor: '#FEE2E2',
-        borderColor: '#FCA5A5',
-        textColor: '#DC2626'
+        backgroundColor: colors.dangerBgStrong,
+        borderColor: colors.dangerBorderStrong,
+        textColor: colors.dangerText
       };
     }
     if (result.verdict === 'unverified') {
       return {
-        backgroundColor: '#FEF3C7',
-        borderColor: '#FCD34D',
-        textColor: '#B45309'
+        backgroundColor: colors.warningBg,
+        borderColor: colors.warningBorder,
+        textColor: colors.warningText
       };
     }
     return {
-      backgroundColor: '#F0FDF4',
-      borderColor: '#BBF7D0',
-      textColor: '#059669'
+      backgroundColor: colors.successBg,
+      borderColor: colors.successBorder,
+      textColor: colors.successText
     };
   };
 
@@ -517,16 +517,16 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
                 <Text style={styles.detailLabel}>URLs detectadas ({detectedURLs.length}):</Text>
                 {detectedURLs.map((url, index) => {
                   const analysis = urlAnalysisResults[url];
-                  const colors = analysis ? getAnalysisStatusColor(analysis) : null;
+                  const statusColors = analysis ? getAnalysisStatusColor(analysis) : null;
 
                   return (
                     <TouchableOpacity
                       key={index}
                       style={[
                         styles.urlContainer,
-                        colors && {
-                          backgroundColor: colors.backgroundColor,
-                          borderColor: colors.borderColor,
+                        statusColors && {
+                          backgroundColor: statusColors.backgroundColor,
+                          borderColor: statusColors.borderColor,
                         }
                       ]}
                       onPress={() => promptURLAnalysis(url)}
@@ -538,7 +538,7 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
 
                       {analysis ? (
                         <View style={styles.analysisResultContainer}>
-                          <Text style={[styles.analysisResult, { color: colors?.textColor }]}>
+                          <Text style={[styles.analysisResult, { color: statusColors?.textColor }]}>
                             {describeVerdict(analysis).label}
                           </Text>
                           <Text style={styles.analysisDetails}>
@@ -674,16 +674,11 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
       ) : (
         <View style={styles.header}>
           <View style={styles.headerRow}>
-            <View style={styles.headerLeft}>
-              <TouchableOpacity onPress={onNavigateBack} style={styles.backButtonContainer}>
-                <Text style={styles.backButton}>← Volver</Text>
-              </TouchableOpacity>
-              <View>
-                <Text style={styles.title}>SMS en Cuarentena</Text>
-                <Text style={styles.subtitle}>
-                  {quarantinedSMS.length} mensajes esperando revisión
-                </Text>
-              </View>
+            <View>
+              <Text style={styles.title}>SMS en Cuarentena</Text>
+              <Text style={styles.subtitle}>
+                {quarantinedSMS.length} mensajes esperando revisión
+              </Text>
             </View>
 
             {/* Test data button: development builds only */}
@@ -713,6 +708,13 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
         extraData={selectedIds}
         keyExtractor={(item) => item.id.toString()}
         style={styles.list}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <EmptyState
+            title="No hay mensajes en cuarentena"
+            description="Los SMS sospechosos aparecerán aquí para que los revises."
+          />
+        }
         refreshing={false}
         onRefresh={loadQuarantinedSMS}
       />
@@ -722,47 +724,45 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   header: {
     paddingHorizontal: 16,
     paddingVertical: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: c.border,
   },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   subtitle: {
     fontSize: 14,
-    color: '#6B7280',
+    color: c.textMuted,
     marginTop: 4,
-  },
-  backButton: {
-    fontSize: 16,
-    color: '#2563EB',
-    fontWeight: '600',
   },
   list: {
     flex: 1,
+  },
+  listContent: {
+    flexGrow: 1,
   },
   messageCard: {
     margin: 8,
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
+    borderColor: c.dangerBorderStrong,
+    backgroundColor: c.dangerBg,
   },
   messageCardSelected: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#2563EB',
+    backgroundColor: c.infoBg,
+    borderColor: c.infoBorderStrong,
   },
   senderRow: {
     flexDirection: 'row',
@@ -773,17 +773,17 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 4,
     borderWidth: 2,
-    borderColor: '#9CA3AF',
+    borderColor: c.controlBorder,
     marginRight: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkboxChecked: {
-    backgroundColor: '#2563EB',
-    borderColor: '#2563EB',
+    backgroundColor: c.primary,
+    borderColor: c.infoBorderStrong,
   },
   checkmark: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontSize: 12,
     fontWeight: 'bold',
   },
@@ -795,15 +795,15 @@ const styles = StyleSheet.create({
   phoneNumber: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#DC2626',
+    color: c.dangerText,
   },
   timestamp: {
     fontSize: 12,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   previewContent: {
     fontSize: 14,
-    color: '#374151',
+    color: c.textSecondary,
     marginBottom: 12,
     lineHeight: 20,
   },
@@ -821,12 +821,12 @@ const styles = StyleSheet.create({
   },
   tapToReview: {
     fontSize: 12,
-    color: '#2563EB',
+    color: c.link,
     fontStyle: 'italic',
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -835,24 +835,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: c.border,
   },
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   closeButton: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
     justifyContent: 'center',
     alignItems: 'center',
   },
   closeButtonText: {
     fontSize: 18,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   smsDetails: {
     flex: 1,
@@ -861,44 +861,44 @@ const styles = StyleSheet.create({
   detailLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    color: c.textSecondary,
     marginTop: 16,
     marginBottom: 4,
   },
   detailValue: {
     fontSize: 16,
-    color: '#111827',
+    color: c.text,
   },
   safePreview: {
-    backgroundColor: '#F9FAFB',
+    backgroundColor: c.surfaceMuted,
     padding: 16,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: c.border,
     marginTop: 8,
   },
   safePreviewText: {
     fontSize: 14,
-    color: '#374151',
+    color: c.textSecondary,
     lineHeight: 20,
   },
   urlContainer: {
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
     padding: 12,
     borderRadius: 8,
     marginVertical: 4,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: c.border,
   },
   blockedURL: {
     fontSize: 13,
-    color: '#DC2626',
+    color: c.dangerText,
     fontFamily: 'monospace',
     marginBottom: 6,
   },
   analyzeText: {
     fontSize: 12,
-    color: '#2563EB',
+    color: c.link,
     fontStyle: 'italic',
   },
   analysisResultContainer: {
@@ -911,11 +911,11 @@ const styles = StyleSheet.create({
   },
   analysisDetails: {
     fontSize: 10,
-    color: '#6B7280',
+    color: c.textMuted,
     fontStyle: 'italic',
   },
   analyzingIndicator: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: c.infoBg,
     padding: 12,
     borderRadius: 8,
     marginTop: 16,
@@ -923,7 +923,7 @@ const styles = StyleSheet.create({
   },
   analyzingText: {
     fontSize: 14,
-    color: '#2563EB',
+    color: c.link,
     fontWeight: '500',
   },
   actionButtons: {
@@ -932,8 +932,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     padding: 20,
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF', // Ensure background covers content if overlaying
+    borderTopColor: c.border,
+    backgroundColor: c.surface, // Ensure background covers content if overlaying
   },
   actionButton: {
     paddingHorizontal: 16,
@@ -945,7 +945,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 4, // Horizontal spacing fallback for gap
   },
   actionButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontSize: 13, // Slightly smaller text to fit
     fontWeight: '600',
     textAlign: 'center',
@@ -964,31 +964,31 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   badgeNeutral: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#D1D5DB',
+    backgroundColor: c.background,
+    borderColor: c.border,
   },
   badgeDanger: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
+    backgroundColor: c.dangerBg,
+    borderColor: c.dangerBorderStrong,
   },
   badgeInfo: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#BFDBFE',
+    backgroundColor: c.infoBg,
+    borderColor: c.infoBorder,
   },
   badgeText: {
     fontSize: 10,
     fontWeight: 'bold',
-    color: '#374151',
+    color: c.textSecondary,
   },
   webSearchContainer: {
     marginTop: 20,
     paddingTop: 16,
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: c.border,
   },
   helperText: {
     fontSize: 12,
-    color: '#6B7280',
+    color: c.textMuted,
     marginBottom: 12,
   },
   webButtonsRow: {
@@ -1002,31 +1002,31 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
+    shadowColor: c.shadow,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.2,
     shadowRadius: 1.41,
     elevation: 2,
   },
   webButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
     fontSize: 12,
   },
   chatButton: {
     marginTop: 16,
-    backgroundColor: '#8B5CF6', // Violet/Purple for AI
+    backgroundColor: c.ai, // Violet/Purple for AI
     padding: 14,
     borderRadius: 12,
     alignItems: 'center',
-    shadowColor: '#8B5CF6',
+    shadowColor: c.ai,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 3,
     elevation: 4,
   },
   chatButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
     fontSize: 16,
   },
@@ -1041,14 +1041,14 @@ const styles = StyleSheet.create({
   warningContainer: {
     marginTop: 8,
     padding: 8,
-    backgroundColor: '#FEF2F2',
+    backgroundColor: c.dangerBg,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: c.dangerBorder,
   },
   warningText: {
     fontSize: 12,
-    color: '#B91C1C',
+    color: c.dangerText,
     fontWeight: 'bold',
   },
   buttonGoogle: {
@@ -1064,48 +1064,40 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flex: 1,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  backButtonContainer: {
-    marginRight: 16,
   },
   testButton: {
     padding: 8,
-    backgroundColor: '#FEF3C7',
+    backgroundColor: c.warningBg,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: c.warningBorder,
   },
   testButtonText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#B45309',
+    color: c.warningText,
   },
   scrollViewContent: {
     paddingBottom: 20,
   },
   actionButtonDelete: {
-    backgroundColor: '#DC2626',
+    backgroundColor: c.danger,
   },
   actionButtonBlock: {
-    backgroundColor: '#7C2D12',
+    backgroundColor: c.dangerDark,
   },
   actionButtonScan: {
-    backgroundColor: '#2563EB',
+    backgroundColor: c.primary,
   },
   actionButtonSafe: {
-    backgroundColor: '#059669',
+    backgroundColor: c.success,
   },
   threatLevelMalicious: {
-    backgroundColor: '#FEE2E2',
-    color: '#DC2626',
+    backgroundColor: c.dangerBgStrong,
+    color: c.dangerText,
   },
   threatLevelWarning: {
-    backgroundColor: '#FEF3E2',
-    color: '#D97706',
+    backgroundColor: c.warningBg,
+    color: c.warningText,
   },
-});
+}));
