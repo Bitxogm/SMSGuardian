@@ -102,7 +102,7 @@ describe('InboxScreen multi-select', () => {
     await longPress('message-item-2');
 
     expect(inSelectionMode()).toBe(true);
-    expect(countText()).toBe('1 seleccionados');
+    expect(countText()).toBe('1 seleccionado');
     expect([isSelected(1), isSelected(2), isSelected(3)]).toEqual([false, true, false]);
     expect(BackHandler.addEventListener).toHaveBeenCalledWith('hardwareBackPress', expect.any(Function));
     expect(root().findAllByType(Text).some(t => t.props.children === '⚠️ Mover a Cuarentena')).toBe(false);
@@ -117,7 +117,7 @@ describe('InboxScreen multi-select', () => {
     expect([isSelected(1), isSelected(3)]).toEqual([true, true]);
 
     await press('message-item-3');
-    expect(countText()).toBe('1 seleccionados');
+    expect(countText()).toBe('1 seleccionado');
     expect(isSelected(3)).toBe(false);
 
     await press('message-item-1');
@@ -230,7 +230,7 @@ describe('InboxScreen multi-select', () => {
     expect(alertSpy).toHaveBeenLastCalledWith('2 de 3 completados', expect.any(String));
     expect(emitSpy).toHaveBeenCalledWith('STATS_UPDATED');
     expect(inSelectionMode()).toBe(true);
-    expect(countText()).toBe('1 seleccionados');
+    expect(countText()).toBe('1 seleccionado');
     expect([isSelected(1), isSelected(2), isSelected(3)]).toEqual([false, true, false]);
   });
 });

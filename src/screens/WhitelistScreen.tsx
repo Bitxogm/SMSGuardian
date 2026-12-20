@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { ContactsService } from '../services/ContactsService';
 import { PermissionsService } from '../services/PermissionsService';
+import { withCount } from '../utils/labels';
 import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 interface Contact {
@@ -73,10 +74,10 @@ export const WhitelistScreen: React.FC = () => {
   const handleAddContactToWhitelist = async (contact: Contact) => {
     try {
       await ContactsService.addToWhitelist(contact.phoneNumber, contact.name);
-      Alert.alert('Añadido', `${contact.name} ha sido añadido a la whitelist`);
+      Alert.alert('Añadido', `${contact.name} ha sido añadido a la lista blanca`);
       loadWhitelistContacts();
     } catch (error) {
-      Alert.alert('Error', 'No se pudo añadir el contacto a la whitelist');
+      Alert.alert('Error', 'No se pudo añadir el contacto a la lista blanca');
     }
   };
 
@@ -88,7 +89,7 @@ export const WhitelistScreen: React.FC = () => {
 
     try {
       await ContactsService.addToWhitelist(manualContactPhone.trim(), manualContactName.trim());
-      Alert.alert('Añadido', 'Contacto añadido a la whitelist correctamente');
+      Alert.alert('Añadido', 'Contacto añadido a la lista blanca correctamente');
       setManualContactName('');
       setManualContactPhone('');
       setShowManualAddModal(false);
@@ -100,7 +101,7 @@ export const WhitelistScreen: React.FC = () => {
 
   const handleRemoveFromWhitelist = async (id: number, contactName: string) => {
     Alert.alert(
-      'Eliminar de Whitelist',
+      'Eliminar de la lista blanca',
       `¿Estás seguro de que quieres eliminar ${contactName} de la lista blanca?`,
       [
         { text: 'Cancelar', style: 'cancel' },
@@ -110,7 +111,7 @@ export const WhitelistScreen: React.FC = () => {
           onPress: async () => {
             try {
               await ContactsService.removeFromWhitelist(id);
-              Alert.alert('Eliminado', 'Contacto eliminado de la whitelist');
+              Alert.alert('Eliminado', 'Contacto eliminado de la lista blanca');
               loadWhitelistContacts();
             } catch (error) {
               Alert.alert('Error', 'No se pudo eliminar el contacto');
@@ -124,7 +125,7 @@ export const WhitelistScreen: React.FC = () => {
   const syncAllContacts = async () => {
     Alert.alert(
       'Sincronizar Contactos',
-      '¿Quieres añadir TODOS tus contactos a la whitelist?',
+      '¿Quieres añadir TODOS tus contactos a la lista blanca?',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -132,7 +133,7 @@ export const WhitelistScreen: React.FC = () => {
           onPress: async () => {
             try {
               const result = await ContactsService.syncAllContacts();
-              Alert.alert('Sincronización Completa', `${result.added} contactos añadidos a la whitelist`);
+              Alert.alert('Sincronización Completa', `${withCount(result.added, 'contacto añadido', 'contactos añadidos')} a la lista blanca`);
               loadWhitelistContacts();
             } catch (error) {
               Alert.alert('Error', 'No se pudieron sincronizar todos los contactos');
@@ -204,7 +205,7 @@ export const WhitelistScreen: React.FC = () => {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Gestionar Whitelist</Text>
+        <Text style={styles.headerTitle}>Lista Blanca</Text>
       </View>
 
       <View style={styles.buttonContainer}>
@@ -235,7 +236,7 @@ export const WhitelistScreen: React.FC = () => {
 
       <View style={styles.listHeader}>
         <Text style={styles.listSectionTitle}>
-          Contactos en Whitelist ({whitelistContacts.length})
+          Contactos de confianza ({whitelistContacts.length})
         </Text>
       </View>
 
@@ -247,7 +248,7 @@ export const WhitelistScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <Text style={styles.emptyText}>No hay contactos en la whitelist</Text>
+            <Text style={styles.emptyText}>No hay contactos en la lista blanca</Text>
             <Text style={styles.emptySubtext}>
               Los contactos añadidos nunca serán bloqueados
             </Text>
@@ -312,7 +313,7 @@ export const WhitelistScreen: React.FC = () => {
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Añadir Contacto</Text>
             <Text style={styles.modalSubtitle}>
-              Introduce los datos del contacto a añadir a la whitelist
+              Introduce los datos del contacto a añadir a la lista blanca
             </Text>
 
             <TextInput

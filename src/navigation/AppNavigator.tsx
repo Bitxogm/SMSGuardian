@@ -39,11 +39,11 @@ const MainTabs = () => {
     <Tab.Navigator
       screenOptions={screenOptions}
     >
-      <Tab.Screen name="Dashboard" component={DashboardScreen} />
-      <Tab.Screen name="Inbox" component={InboxScreen} />
-      <Tab.Screen name="Quarantine" component={QuarantineScreen} />
-      <Tab.Screen name="Whitelist" component={WhitelistScreen} />
-      <Tab.Screen name="Blacklist" component={BlacklistScreen} />
+      <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Inicio' }} />
+      <Tab.Screen name="Inbox" component={InboxScreen} options={{ title: 'Bandeja' }} />
+      <Tab.Screen name="Quarantine" component={QuarantineScreen} options={{ title: 'Cuarentena' }} />
+      <Tab.Screen name="Whitelist" component={WhitelistScreen} options={{ title: 'Lista blanca' }} />
+      <Tab.Screen name="Blacklist" component={BlacklistScreen} options={{ title: 'Lista negra' }} />
       <Tab.Screen
         name="Blocked"
         component={BlockedSMSScreen}

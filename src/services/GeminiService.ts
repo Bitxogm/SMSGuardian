@@ -38,7 +38,7 @@ export class GeminiService {
 
   static async sendMessage(text: string, history: ChatMessage[] = []): Promise<string> {
     if (!API_KEYS.geminiApiKey) {
-      throw new Error('Gemini API Key is missing');
+      throw new Error('Falta la clave de la API de Gemini');
     }
 
     const payload = {
@@ -68,14 +68,14 @@ export class GeminiService {
         } catch (e) {
           // Fallback if not JSON
         }
-        throw new Error(`Gemini API Error (${response.status}): ${errorMessage}`);
+        throw new Error(`Error de la API de Gemini (${response.status}): ${errorMessage}`);
       }
 
       const data = await response.json();
       const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text;
 
       if (!responseText) {
-        throw new Error('No response from Gemini');
+        throw new Error('Gemini no ha devuelto respuesta');
       }
 
       return responseText;

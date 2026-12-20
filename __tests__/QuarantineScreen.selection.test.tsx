@@ -112,7 +112,7 @@ describe('QuarantineScreen multi-select', () => {
     await longPress('message-item-8');
 
     expect(inSelectionMode()).toBe(true);
-    expect(countText()).toBe('1 seleccionados');
+    expect(countText()).toBe('1 seleccionado');
     expect([isSelected(7), isSelected(8), isSelected(9)]).toEqual([false, true, false]);
     expect(BackHandler.addEventListener).toHaveBeenCalledWith('hardwareBackPress', expect.any(Function));
     expect(previewVisible()).toBe(false);
@@ -127,7 +127,7 @@ describe('QuarantineScreen multi-select', () => {
     expect(previewVisible()).toBe(false);
 
     await press('message-item-9');
-    expect(countText()).toBe('1 seleccionados');
+    expect(countText()).toBe('1 seleccionado');
     expect(isSelected(9)).toBe(false);
 
     await press('message-item-7');
@@ -248,7 +248,7 @@ describe('QuarantineScreen multi-select', () => {
     expect(alertSpy).toHaveBeenLastCalledWith('2 de 3 completados', expect.any(String));
     expect(emitSpy).toHaveBeenCalledWith('STATS_UPDATED');
     expect(inSelectionMode()).toBe(true);
-    expect(countText()).toBe('1 seleccionados');
+    expect(countText()).toBe('1 seleccionado');
     expect([isSelected(7), isSelected(8), isSelected(9)]).toEqual([false, true, false]);
   });
 });

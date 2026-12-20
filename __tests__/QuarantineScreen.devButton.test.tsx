@@ -25,7 +25,7 @@ describe('QuarantineScreen ⚡TEST button', () => {
     await act(async () => {
       renderer = ReactTestRenderer.create(<QuarantineScreen />);
     });
-    return renderer!.root.findAllByType(Text).some(t => t.props.children === '⚡ TEST');
+    return renderer!.root.findAllByType(Text).some(t => t.props.children === '⚡ PRUEBA');
   };
 
   beforeEach(() => {

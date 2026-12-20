@@ -22,6 +22,7 @@ import { runSequentially } from '../utils/runSequentially';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { SelectionBar } from '../components/SelectionBar';
 import { EmptyState } from '../components/EmptyState';
+import { countryLabel, reasonLabel, threatLevelLabel, withCount } from '../utils/labels';
 import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 import { useIsFocused, useNavigation } from '@react-navigation/native';
@@ -128,7 +129,7 @@ export const QuarantineScreen: React.FC = () => {
     if (ids.length === 0) return;
     Alert.alert(
       'Eliminar mensajes',
-      `¿Eliminar ${ids.length} mensajes? Esta acción no se puede deshacer.`,
+      `¿Eliminar ${withCount(ids.length, 'mensaje', 'mensajes')}? Esta acción no se puede deshacer.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -155,7 +156,9 @@ export const QuarantineScreen: React.FC = () => {
     if (targets.length === 0) return;
     Alert.alert(
       'Marcar como seguros',
-      `¿Marcar ${targets.length} mensajes como seguros y moverlos a la Bandeja?`,
+      targets.length === 1
+        ? '¿Marcar 1 mensaje como seguro y moverlo a la Bandeja?'
+        : `¿Marcar ${targets.length} mensajes como seguros y moverlos a la Bandeja?`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -329,7 +332,7 @@ export const QuarantineScreen: React.FC = () => {
     const unverified = results.filter(r => r.verdict === 'unverified');
 
     if (maliciousCount > 0) {
-      Alert.alert('⚠️ Amenazas Detectadas', `Se encontraron ${maliciousCount} URLs maliciosas. Se recomienda eliminar el mensaje.`);
+      Alert.alert('⚠️ Amenazas Detectadas', `${maliciousCount === 1 ? 'Se encontró 1 URL maliciosa' : `Se encontraron ${maliciousCount} URLs maliciosas`}. Se recomienda eliminar el mensaje.`);
     } else if (unverified.length > 0 || failedCount > 0) {
       // A URL whose scan failed is as unverified as one no source could vouch for
       const count = unverified.length + failedCount;
@@ -372,7 +375,7 @@ export const QuarantineScreen: React.FC = () => {
     if (reputation.countryName && reputation.countryName !== 'Unknown') {
       badges.push(
         <View key="country" style={[styles.badge, styles.badgeNeutral]}>
-          <Text style={styles.badgeText}>🌍 {reputation.countryName}</Text>
+          <Text style={styles.badgeText}>🌍 {countryLabel(reputation.countryName)}</Text>
         </View>
       );
     }
@@ -382,14 +385,14 @@ export const QuarantineScreen: React.FC = () => {
       badges.push(
         <View key="risk" style={[styles.badge, styles.badgeDanger]}>
           <Text style={styles.badgeText}>
-            {reputation.isPremium ? '💰 PREMIUM' : '⚠️ HIGH RISK'}
+            {reputation.isPremium ? '💰 TARIFICACIÓN ESPECIAL' : '⚠️ ALTO RIESGO'}
           </Text>
         </View>
       );
     } else if (reputation.label === 'Shortcode') {
       badges.push(
         <View key="shortcode" style={[styles.badge, styles.badgeInfo]}>
-          <Text style={styles.badgeText}>🤖 SHORTCODE</Text>
+          <Text style={styles.badgeText}>🤖 NÚMERO CORTO</Text>
         </View>
       );
     }
@@ -434,7 +437,7 @@ export const QuarantineScreen: React.FC = () => {
             styles.threatLevel,
             item.threat_level === 'malicious' ? styles.threatLevelMalicious : styles.threatLevelWarning
           ]}>
-            {item.threat_level}
+            {threatLevelLabel(item.threat_level)}
           </Text>
           {!isSelecting && <Text style={styles.tapToReview}>Toca para revisar</Text>}
         </View>
@@ -491,7 +494,7 @@ export const QuarantineScreen: React.FC = () => {
             </View>
 
             <Text style={styles.detailLabel}>Razón de cuarentena:</Text>
-            <Text style={styles.detailValue}>{selectedSMS.quarantine_reason}</Text>
+            <Text style={styles.detailValue}>{reasonLabel(selectedSMS.quarantine_reason)}</Text>
 
             <Text style={styles.detailLabel}>Contenido (vista previa segura):</Text>
             <View style={styles.safePreview}>
@@ -677,7 +680,7 @@ export const QuarantineScreen: React.FC = () => {
             <View>
               <Text style={styles.title}>SMS en Cuarentena</Text>
               <Text style={styles.subtitle}>
-                {quarantinedSMS.length} mensajes esperando revisión
+                {withCount(quarantinedSMS.length, 'mensaje esperando', 'mensajes esperando')} revisión
               </Text>
             </View>
 
@@ -695,7 +698,7 @@ export const QuarantineScreen: React.FC = () => {
                   }
                 }}
               >
-                <Text style={styles.testButtonText}>⚡ TEST</Text>
+                <Text style={styles.testButtonText}>⚡ PRUEBA</Text>
               </TouchableOpacity>
             )}
           </View>

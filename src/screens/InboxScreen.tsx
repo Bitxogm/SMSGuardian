@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { runSequentially } from '../utils/runSequentially';
 import { SelectionBar } from '../components/SelectionBar';
+import { withCount } from '../utils/labels';
 import { createThemedStyles } from '../theme/ThemeContext';
 
 interface InboxMessage {
@@ -113,7 +114,7 @@ export const InboxScreen: React.FC = () => {
     if (ids.length === 0) return;
     Alert.alert(
       'Eliminar mensajes',
-      `¿Eliminar ${ids.length} mensajes? Esta acción no se puede deshacer.`,
+      `¿Eliminar ${withCount(ids.length, 'mensaje', 'mensajes')}? Esta acción no se puede deshacer.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -140,7 +141,7 @@ export const InboxScreen: React.FC = () => {
     if (targets.length === 0) return;
     Alert.alert(
       'Mover a Cuarentena',
-      `¿Estás seguro? Se moverán ${targets.length} mensajes a cuarentena para su análisis.`,
+      `¿Mover ${withCount(targets.length, 'mensaje', 'mensajes')} a cuarentena para su análisis?`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -191,7 +192,7 @@ export const InboxScreen: React.FC = () => {
               )}
               <Text style={styles.sender}>{item.phone_number}</Text>
             </View>
-            <Text style={styles.date}>{new Date(item.timestamp).toLocaleString()}</Text>
+            <Text style={styles.date}>{new Date(item.timestamp).toLocaleString('es-ES')}</Text>
           </View>
           <Text style={styles.content} numberOfLines={expandedIds.has(item.id) ? undefined : 3}>
             {item.message_content}

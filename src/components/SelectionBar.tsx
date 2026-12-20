@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { withCount } from '../utils/labels';
 import { createThemedStyles } from '../theme/ThemeContext';
 
 export interface SelectionAction {
@@ -33,7 +34,7 @@ export const SelectionBar: React.FC<Props> = ({ count, allSelected, onExit, onTo
         >
           <Text style={styles.exitText}>✕</Text>
         </TouchableOpacity>
-        <Text style={styles.count} testID="selection-count">{`${count} seleccionados`}</Text>
+        <Text style={styles.count} testID="selection-count">{withCount(count, 'seleccionado', 'seleccionados')}</Text>
         <TouchableOpacity testID="selection-all" onPress={onToggleAll} accessibilityRole="button" disabled={disabled}>
           <Text style={styles.toggleAllText}>{allSelected ? 'Quitar selección' : 'Seleccionar todo'}</Text>
         </TouchableOpacity>

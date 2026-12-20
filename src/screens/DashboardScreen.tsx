@@ -222,7 +222,7 @@ export const DashboardScreen: React.FC = () => {
         {/* Database diagnostics: development builds only */}
         {__DEV__ && data?.debug && (
           <Text style={styles.debug} testID="debug-stats">
-            {`DEV · BD ${data.debug.isConnected ? 'conectada' : 'ERROR'} · Spam ${data.debug.spamRules} · Inbox ${data.debug.inboxCount} · Bloq ${data.debug.blockedCount}`}
+            {`DEV · BD ${data.debug.isConnected ? 'conectada' : 'ERROR'} · Spam ${data.debug.spamRules} · Bandeja ${data.debug.inboxCount} · Bloq ${data.debug.blockedCount}`}
           </Text>
         )}
       </ScrollView>

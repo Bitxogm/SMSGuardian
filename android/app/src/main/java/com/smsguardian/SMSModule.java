@@ -43,8 +43,8 @@ public class SMSModule extends ReactContextBaseJavaModule {
     @ReactMethod
     public void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            CharSequence name = "SMS Guardian Notifications";
-            String description = "Notifications for valid SMS messages";
+            CharSequence name = "Mensajes permitidos";
+            String description = "Avisos de los SMS que superan el análisis";
             int importance = NotificationManager.IMPORTANCE_HIGH;
             NotificationChannel channel = new NotificationChannel(CHANNEL_ID, name, importance);
             channel.setDescription(description);

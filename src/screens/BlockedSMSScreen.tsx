@@ -9,6 +9,7 @@ import {
 import { useIsFocused } from '@react-navigation/native';
 import { databaseService } from '../services/DatabaseService';
 import { EmptyState } from '../components/EmptyState';
+import { reasonLabel, threatLevelLabel } from '../utils/labels';
 import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 interface BlockedSMS {
@@ -59,9 +60,9 @@ export const BlockedSMSScreen: React.FC = () => {
           backgroundColor: item.threat_level === 'malicious' ? colors.dangerBgStrong : colors.warningBg,
           color: item.threat_level === 'malicious' ? colors.dangerText : colors.warningText
         }]}>
-          {item.threat_level}
+          {threatLevelLabel(item.threat_level)}
         </Text>
-        <Text style={styles.blockReason}>{item.block_reason}</Text>
+        <Text style={styles.blockReason}>{reasonLabel(item.block_reason)}</Text>
       </View>
     </View>
   );

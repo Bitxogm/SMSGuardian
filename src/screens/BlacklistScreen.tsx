@@ -10,6 +10,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { databaseService } from '../services/DatabaseService';
+import { spamTypeLabel } from '../utils/labels';
 import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 export const BlacklistScreen: React.FC = () => {
@@ -122,7 +123,7 @@ export const BlacklistScreen: React.FC = () => {
               <View style={styles.spamNumberInfo}>
                 <Text style={styles.spamNumberPhone}>{number.phone_number}</Text>
                 <Text style={styles.spamNumberDetails}>
-                  {getSourceLabel(number.source)} • {formatDate(number.date_added)} • {number.spam_type}
+                  {getSourceLabel(number.source)} • {formatDate(number.date_added)} • {spamTypeLabel(number.spam_type)}
                 </Text>
               </View>
               <TouchableOpacity

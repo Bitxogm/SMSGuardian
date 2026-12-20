@@ -86,7 +86,7 @@ export class PermissionsService {
         PermissionsAndroid.PERMISSIONS.READ_CONTACTS,
         {
           title: 'Permisos de Contactos',
-          message: 'SMS Guardian necesita acceso a tus contactos para la whitelist',
+          message: 'SMS Guardian necesita acceso a tus contactos para la lista blanca',
           buttonNeutral: 'Preguntar después',
           buttonNegative: 'Cancelar',
           buttonPositive: 'Aceptar',
