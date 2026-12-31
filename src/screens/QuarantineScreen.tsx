@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,29 +9,83 @@ import {
   Modal,
   ScrollView,
   Linking,
+  DeviceEventEmitter,
 } from 'react-native';
 import { QuarantineService, QuarantinedSMS } from '../services/QuarantineService';
 import { databaseService } from '../services/DatabaseService';
+import { SMSAnalysisService } from '../services/SMSAnalysisService';
 import { URLThreatAnalyzer, URLThreatResult } from '../services/URLThreatAnalyzer';
 import { PhoneNumberReputationService } from '../services/PhoneNumberReputationService';
 import { APP_CONFIG } from '../config/AppConfig';
+import { ensureGeminiConsent } from '../utils/geminiConsent';
+import { runSequentially } from '../utils/runSequentially';
+import { useMultiSelect } from '../hooks/useMultiSelect';
+import { SelectionBar } from '../components/SelectionBar';
+import { EmptyState } from '../components/EmptyState';
+import { countryLabel, reasonLabel, threatLevelLabel, withCount } from '../utils/labels';
+import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 
-interface Props {
-  onNavigateBack?: () => void;
-}
+// Rows quarantined manually before A1 were stored with analyzed_urls = []
+const getDetectedURLs = (sms: QuarantinedSMS): string[] =>
+  sms.analyzed_urls && sms.analyzed_urls.length > 0
+    ? sms.analyzed_urls
+    : SMSAnalysisService.extractURLs(sms.message_content);
 
-export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
+// Shared by the per-message "Es Seguro" button and the bulk action so both behave the same.
+// Restore to Inbox first: if this fails the SMS stays in quarantine instead of vanishing.
+const approveQuarantinedSMS = async (sms: QuarantinedSMS): Promise<void> => {
+  await databaseService.addInboxSMS({
+    phoneNumber: sms.phone_number,
+    messageContent: sms.message_content,
+    timestamp: sms.timestamp,
+  });
+  await QuarantineService.markAsReviewed(sms.id, 'approved');
+};
+
+const UNVERIFIED_MESSAGE = '⚠️ No se pudo verificar este enlace. No lo abras si no esperabas el mensaje.';
+
+// Three-state presentation of a URL verdict. Never shows percentages.
+const describeVerdict = (result: URLThreatResult): { label: string; message: string } => {
+  if (result.verdict === 'malicious') {
+    return {
+      label: '🚨 PELIGROSA',
+      message: result.source === 'local_analysis' ? 'Detectada por el análisis local.' : `Detectada por ${result.source}.`,
+    };
+  }
+  if (result.verdict === 'unverified') {
+    return {
+      label: '❔ SIN VERIFICAR',
+      message: result.reason ? `${UNVERIFIED_MESSAGE}\nMotivo: ${result.reason}.` : UNVERIFIED_MESSAGE,
+    };
+  }
+  if (result.source === 'local_whitelist') {
+    return { label: '✅ DOMINIO OFICIAL', message: 'Dominio oficial reconocido (lista local).' };
+  }
+  return {
+    label: '✅ SIN AMENAZAS CONOCIDAS',
+    message: `Sin amenazas conocidas en ${result.respondedSources.join(', ')}. Esto no garantiza que sea seguro.`,
+  };
+};
+
+export const QuarantineScreen: React.FC = () => {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [quarantinedSMS, setQuarantinedSMS] = useState<QuarantinedSMS[]>([]);
   const [selectedSMS, setSelectedSMS] = useState<QuarantinedSMS | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [urlAnalysisResults, setUrlAnalysisResults] = useState<{ [key: string]: URLThreatResult }>({});
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const modalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messageIds = useMemo(() => quarantinedSMS.map(m => m.id), [quarantinedSMS]);
+  const selection = useMultiSelect(messageIds);
+  const { selectedIds, isSelecting } = selection;
+  const bulkInProgress = useRef(false);
 
   const isFocused = useIsFocused(); // Hook to detect focus
   const navigation = useNavigation<any>(); // Initializing navigation hook
+  const detectedURLs = selectedSMS ? getDetectedURLs(selectedSMS) : [];
 
   useEffect(() => {
     if (isFocused) {
@@ -58,6 +112,81 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
     }
   };
 
+  const selectedMessages = () => quarantinedSMS.filter(m => selectedIds.has(m.id));
+
+  const runExclusive = async (work: () => Promise<void>) => {
+    if (bulkInProgress.current) return;
+    bulkInProgress.current = true;
+    try {
+      await work();
+    } finally {
+      bulkInProgress.current = false;
+    }
+  };
+
+  const handleBulkDelete = () => {
+    const ids = selectedMessages().map(m => m.id);
+    if (ids.length === 0) return;
+    Alert.alert(
+      'Eliminar mensajes',
+      `¿Eliminar ${withCount(ids.length, 'mensaje', 'mensajes')}? Esta acción no se puede deshacer.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => runExclusive(async () => {
+            try {
+              await QuarantineService.deleteQuarantinedSMSBatch(ids);
+            } catch (error) {
+              Alert.alert('Error', 'No se pudieron eliminar los mensajes.');
+              return;
+            }
+            selection.clear();
+            loadQuarantinedSMS();
+            DeviceEventEmitter.emit('STATS_UPDATED');
+          }),
+        },
+      ]
+    );
+  };
+
+  const handleBulkApprove = () => {
+    const targets = selectedMessages();
+    if (targets.length === 0) return;
+    Alert.alert(
+      'Marcar como seguros',
+      targets.length === 1
+        ? '¿Marcar 1 mensaje como seguro y moverlo a la Bandeja?'
+        : `¿Marcar ${targets.length} mensajes como seguros y moverlos a la Bandeja?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Es seguro',
+          onPress: () => runExclusive(async () => {
+            const failed = await runSequentially(targets, approveQuarantinedSMS);
+            const completed = targets.length - failed.length;
+            if (failed.length === 0) {
+              selection.clear();
+            } else {
+              selection.select(failed.map(m => m.id));
+            }
+            loadQuarantinedSMS();
+            if (completed > 0) {
+              DeviceEventEmitter.emit('STATS_UPDATED');
+            }
+            if (failed.length > 0) {
+              Alert.alert(
+                `${completed} de ${targets.length} completados`,
+                'Los mensajes que no se pudieron mover a la Bandeja siguen seleccionados.'
+              );
+            }
+          }),
+        },
+      ]
+    );
+  };
+
   const formatDate = (timestamp: number): string => {
     return new Date(timestamp).toLocaleString('es-ES');
   };
@@ -71,19 +200,24 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
     if (!selectedSMS) return;
 
     try {
-      await QuarantineService.markAsReviewed(selectedSMS.id, action);
-
-      if (action === 'blocked_number') {
+      if (action === 'deleted') {
+        await QuarantineService.deleteQuarantinedSMS(selectedSMS.id);
+        Alert.alert(
+          'SMS eliminado',
+          'El mensaje se ha eliminado de SMSGuardian. El SMS original en la bandeja del sistema no se modifica.'
+        );
+      } else if (action === 'approved') {
+        await approveQuarantinedSMS(selectedSMS);
+        DeviceEventEmitter.emit('STATS_UPDATED');
+        Alert.alert('SMS aprobado', 'El mensaje se ha marcado como seguro');
+      } else {
+        await QuarantineService.markAsReviewed(selectedSMS.id, action);
         await databaseService.addSpamNumber(
           selectedSMS.phone_number,
           'scam',
           'manual'
         );
         Alert.alert('Número bloqueado', 'El número ha sido añadido a la lista negra');
-      } else if (action === 'deleted') {
-        Alert.alert('SMS eliminado', 'El mensaje ha sido eliminado de forma segura');
-      } else if (action === 'approved') {
-        Alert.alert('SMS aprobado', 'El mensaje se ha marcado como seguro');
       }
 
       setShowPreview(false);
@@ -94,11 +228,26 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
     }
   };
 
+  const openGeminiChat = async (sms: QuarantinedSMS) => {
+    if (!(await ensureGeminiConsent())) return;
+
+    setShowPreview(false); // Close preview
+    // @ts-ignore - We know navigation exists
+    navigation.navigate('AnalysisChat', {
+      phoneNumber: sms.phone_number,
+      messageBody: sms.message_content
+    });
+  };
+
+  const geminiButton = (sms: QuarantinedSMS) => ({
+    text: 'Analizar con Gemini',
+    onPress: () => { openGeminiChat(sms); },
+  });
+
   const analyzeURL = async (url: string) => {
     if (isAnalyzing) return;
 
     setIsAnalyzing(true);
-    console.log('Starting URL analysis:', url);
 
     try {
       // Usar tu URLThreatAnalyzer con APIs configuradas
@@ -109,21 +258,14 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
 
       // Mostrar resultado después de un breve delay para evitar problemas de modal
       modalTimeoutRef.current = setTimeout(() => {
-        const threatEmoji = result.isMalicious ? '🚨' : '✅';
-        const threatText = result.isMalicious ? 'PELIGROSA' : 'SEGURA';
+        const { label, message } = describeVerdict(result);
 
         Alert.alert(
-          `${threatEmoji} Análisis Completado`,
-          `🔍 URL: ${result.url.length > 40 ? result.url.substring(0, 40) + '...' : result.url}\n\n📊 Estado: ${threatText}\n\n🎯 Confianza: ${result.confidence}%\n\n🔎 Fuente: ${result.source}\n\n📝 Detalles: ${result.details}`,
+          label,
+          `🔍 URL: ${result.url.length > 40 ? result.url.substring(0, 40) + '...' : result.url}\n\n${message}`,
           [
             { text: 'OK' },
-            ...(result.isMalicious ? [{
-              text: 'Reportar',
-              style: 'destructive' as const,
-              onPress: () => {
-                Alert.alert('Reportado', 'URL marcada como maliciosa en la base de datos local');
-              }
-            }] : [])
+            ...(result.verdict === 'unverified' && selectedSMS ? [geminiButton(selectedSMS)] : [])
           ]
         );
       }, 300);
@@ -137,9 +279,14 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
   };
 
   const promptURLAnalysis = (url: string) => {
+    const sources = URLThreatAnalyzer.configuredSources();
+    const sourcesText = sources.length > 0
+      ? `Se consultarán ${sources.join(', ')}.`
+      : 'No hay servicios de reputación configurados: solo se aplicará el análisis local.';
+
     Alert.alert(
       'Análisis de Seguridad',
-      `¿Analizar esta URL con servicios de seguridad?\n\n${url.length > 50 ? url.substring(0, 50) + '...' : url}\n\nSe consultarán VirusTotal, Google Safe Browsing y PhishTank.`,
+      `¿Analizar esta URL con servicios de seguridad?\n\n${url.length > 50 ? url.substring(0, 50) + '...' : url}\n\n${sourcesText}`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -151,30 +298,57 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
   };
 
   const handleScanAll = async () => {
-    if (!selectedSMS || !selectedSMS.analyzed_urls || selectedSMS.analyzed_urls.length === 0) {
+    if (detectedURLs.length === 0) {
       Alert.alert('Nada que escanear', 'Este mensaje no contiene URLs detectadas.');
       return;
     }
 
     setIsAnalyzing(true);
-    let maliciousCount = 0;
+    const results: URLThreatResult[] = [];
+    let failedCount = 0;
 
-    for (const url of selectedSMS.analyzed_urls) {
+    for (const url of detectedURLs) {
       try {
         const result = await URLThreatAnalyzer.analyzeURL(url);
         setUrlAnalysisResults(prev => ({ ...prev, [url]: result }));
-        if (result.isMalicious) maliciousCount++;
+        results.push(result);
       } catch (error) {
-        console.error('Error scanning URL:', url, error);
+        console.error('Error scanning URL:', error);
+        failedCount++;
       }
     }
 
     setIsAnalyzing(false);
 
+    const maliciousCount = results.filter(r => r.verdict === 'malicious').length;
+    const unverified = results.filter(r => r.verdict === 'unverified');
+
     if (maliciousCount > 0) {
-      Alert.alert('⚠️ Amenazas Detectadas', `Se encontraron ${maliciousCount} URLs maliciosas. Se recomienda eliminar el mensaje.`);
+      Alert.alert('⚠️ Amenazas Detectadas', `${maliciousCount === 1 ? 'Se encontró 1 URL maliciosa' : `Se encontraron ${maliciousCount} URLs maliciosas`}. Se recomienda eliminar el mensaje.`);
+    } else if (unverified.length > 0 || failedCount > 0) {
+      // A URL whose scan failed is as unverified as one no source could vouch for
+      const count = unverified.length + failedCount;
+      const reasons = Array.from(new Set([
+        ...unverified.map(r => r.reason).filter((r): r is string => !!r),
+        ...(failedCount > 0 ? ['error en el análisis'] : []),
+      ]));
+      const headline = count === 1
+        ? UNVERIFIED_MESSAGE
+        : `⚠️ No se pudieron verificar ${count} enlaces. No los abras si no esperabas el mensaje.`;
+      Alert.alert(
+        '❔ Sin verificar',
+        reasons.length > 0 ? `${headline}\nMotivo: ${reasons.join('; ')}.` : headline,
+        [{ text: 'OK' }, ...(selectedSMS ? [geminiButton(selectedSMS)] : [])]
+      );
     } else {
-      Alert.alert('✅ Análisis Completado', 'No se encontraron amenazas en las URLs analizadas (según heurística local).');
+      const sources = Array.from(new Set(results.flatMap(r => r.respondedSources)));
+      const allOfficial = results.every(r => r.source === 'local_whitelist');
+      Alert.alert(
+        '✅ Sin amenazas conocidas',
+        allOfficial
+          ? 'Dominio oficial reconocido (lista local).'
+          : `Sin amenazas conocidas en ${sources.join(', ')}. Esto no garantiza que sea seguro.`
+      );
     }
   };
 
@@ -193,7 +367,7 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
     if (reputation.countryName && reputation.countryName !== 'Unknown') {
       badges.push(
         <View key="country" style={[styles.badge, styles.badgeNeutral]}>
-          <Text style={styles.badgeText}>🌍 {reputation.countryName}</Text>
+          <Text style={styles.badgeText}>🌍 {countryLabel(reputation.countryName)}</Text>
         </View>
       );
     }
@@ -203,14 +377,14 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
       badges.push(
         <View key="risk" style={[styles.badge, styles.badgeDanger]}>
           <Text style={styles.badgeText}>
-            {reputation.isPremium ? '💰 PREMIUM' : '⚠️ HIGH RISK'}
+            {reputation.isPremium ? '💰 TARIFICACIÓN ESPECIAL' : '⚠️ ALTO RIESGO'}
           </Text>
         </View>
       );
     } else if (reputation.label === 'Shortcode') {
       badges.push(
         <View key="shortcode" style={[styles.badge, styles.badgeInfo]}>
-          <Text style={styles.badgeText}>🤖 SHORTCODE</Text>
+          <Text style={styles.badgeText}>🤖 NÚMERO CORTO</Text>
         </View>
       );
     }
@@ -218,50 +392,70 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
     return <View style={styles.badgeContainer}>{badges}</View>;
   };
 
-  const renderQuarantinedMessage = ({ item }: { item: QuarantinedSMS }) => (
-    <TouchableOpacity
-      style={styles.messageCard}
-      onPress={() => showSMSPreview(item)}
-    >
-      <View style={styles.messageHeader}>
-        <View>
-          <Text style={styles.phoneNumber}>{item.phone_number}</Text>
-          {renderReputationBadge(item.phone_number)}
+  const renderQuarantinedMessage = ({ item }: { item: QuarantinedSMS }) => {
+    const isSelected = selectedIds.has(item.id);
+    return (
+      <TouchableOpacity
+        testID={`message-item-${item.id}`}
+        style={[styles.messageCard, isSelected && styles.messageCardSelected]}
+        onPress={() => (isSelecting ? selection.toggle(item.id) : showSMSPreview(item))}
+        onLongPress={() => selection.toggle(item.id)}
+        accessibilityState={{ selected: isSelected }}
+      >
+        <View style={styles.messageHeader}>
+          <View style={styles.senderRow}>
+            {isSelecting && (
+              <View style={[styles.checkbox, isSelected && styles.checkboxChecked]}>
+                {isSelected && <Text style={styles.checkmark}>✓</Text>}
+              </View>
+            )}
+            <View>
+              <Text style={styles.phoneNumber}>{item.phone_number}</Text>
+              {renderReputationBadge(item.phone_number)}
+            </View>
+          </View>
+          <Text style={styles.timestamp}>{formatDate(item.timestamp)}</Text>
         </View>
-        <Text style={styles.timestamp}>{formatDate(item.timestamp)}</Text>
-      </View>
 
-      <Text style={styles.previewContent} numberOfLines={2}>
-        {item.message_content.length > 50
-          ? item.message_content.substring(0, 50) + '...'
-          : item.message_content
-        }
-      </Text>
-
-      <View style={styles.threatInfo}>
-        <Text style={[
-          styles.threatLevel,
-          item.threat_level === 'malicious' ? styles.threatLevelMalicious : styles.threatLevelWarning
-        ]}>
-          {item.threat_level}
+        <Text style={styles.previewContent} numberOfLines={2}>
+          {item.message_content.length > 50
+            ? item.message_content.substring(0, 50) + '...'
+            : item.message_content
+          }
         </Text>
-        <Text style={styles.tapToReview}>Toca para revisar</Text>
-      </View>
-    </TouchableOpacity>
-  );
+
+        <View style={styles.threatInfo}>
+          <Text style={[
+            styles.threatLevel,
+            item.threat_level === 'malicious' ? styles.threatLevelMalicious : styles.threatLevelWarning
+          ]}>
+            {threatLevelLabel(item.threat_level)}
+          </Text>
+          {!isSelecting && <Text style={styles.tapToReview}>Toca para revisar</Text>}
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   const getAnalysisStatusColor = (result: URLThreatResult) => {
-    if (result.isMalicious) {
+    if (result.verdict === 'malicious') {
       return {
-        backgroundColor: '#FEE2E2',
-        borderColor: '#FCA5A5',
-        textColor: '#DC2626'
+        backgroundColor: colors.dangerBgStrong,
+        borderColor: colors.dangerBorderStrong,
+        textColor: colors.dangerText
+      };
+    }
+    if (result.verdict === 'unverified') {
+      return {
+        backgroundColor: colors.warningBg,
+        borderColor: colors.warningBorder,
+        textColor: colors.warningText
       };
     }
     return {
-      backgroundColor: '#F0FDF4',
-      borderColor: '#BBF7D0',
-      textColor: '#059669'
+      backgroundColor: colors.successBg,
+      borderColor: colors.successBorder,
+      textColor: colors.successText
     };
   };
 
@@ -292,7 +486,7 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
             </View>
 
             <Text style={styles.detailLabel}>Razón de cuarentena:</Text>
-            <Text style={styles.detailValue}>{selectedSMS.quarantine_reason}</Text>
+            <Text style={styles.detailValue}>{reasonLabel(selectedSMS.quarantine_reason)}</Text>
 
             <Text style={styles.detailLabel}>Contenido (vista previa segura):</Text>
             <View style={styles.safePreview}>
@@ -307,27 +501,27 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
               </Text>
             </View>
 
-            {APP_CONFIG.ui.showBlockedLinks && selectedSMS.analyzed_urls && selectedSMS.analyzed_urls.length > 0 && (
+            {APP_CONFIG.ui.showBlockedLinks && detectedURLs.length > 0 && (
               <View style={styles.warningContainer}>
                 <Text style={styles.warningText}>⚠️ PRECAUCIÓN: Los enlaces son visibles pero podrían ser peligrosos. No hagas clic si no estás seguro.</Text>
               </View>
             )}
 
-            {selectedSMS.analyzed_urls && selectedSMS.analyzed_urls.length > 0 && (
+            {detectedURLs.length > 0 && (
               <>
-                <Text style={styles.detailLabel}>URLs detectadas ({selectedSMS.analyzed_urls.length}):</Text>
-                {selectedSMS.analyzed_urls.map((url, index) => {
+                <Text style={styles.detailLabel}>URLs detectadas ({detectedURLs.length}):</Text>
+                {detectedURLs.map((url, index) => {
                   const analysis = urlAnalysisResults[url];
-                  const colors = analysis ? getAnalysisStatusColor(analysis) : null;
+                  const statusColors = analysis ? getAnalysisStatusColor(analysis) : null;
 
                   return (
                     <TouchableOpacity
                       key={index}
                       style={[
                         styles.urlContainer,
-                        colors && {
-                          backgroundColor: colors.backgroundColor,
-                          borderColor: colors.borderColor,
+                        statusColors && {
+                          backgroundColor: statusColors.backgroundColor,
+                          borderColor: statusColors.borderColor,
                         }
                       ]}
                       onPress={() => promptURLAnalysis(url)}
@@ -339,18 +533,12 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
 
                       {analysis ? (
                         <View style={styles.analysisResultContainer}>
-                          <Text style={[styles.analysisResult, { color: colors?.textColor }]}>
-                            {analysis.isMalicious ? '🚨 PELIGROSA' : '✅ SEGURA'}
-                            ({analysis.confidence}%)
+                          <Text style={[styles.analysisResult, { color: statusColors?.textColor }]}>
+                            {describeVerdict(analysis).label}
                           </Text>
-                          <Text style={styles.analysisSource}>
-                            Fuente: {analysis.source}
+                          <Text style={styles.analysisDetails}>
+                            {describeVerdict(analysis).message}
                           </Text>
-                          {analysis.details && (
-                            <Text style={styles.analysisDetails} numberOfLines={2}>
-                              {analysis.details}
-                            </Text>
-                          )}
                         </View>
                       ) : (
                         <Text style={styles.analyzeText}>
@@ -371,24 +559,9 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
               </View>
             )}
 
-            {isAnalyzing && (
-              <View style={styles.analyzingIndicator}>
-                <Text style={styles.analyzingText}>
-                  🔍 Consultando servicios de seguridad...
-                </Text>
-              </View>
-            )}
-
             <TouchableOpacity
               style={styles.chatButton}
-              onPress={() => {
-                setShowPreview(false); // Close preview
-                // @ts-ignore - We know navigation exists
-                navigation.navigate('AnalysisChat', {
-                  phoneNumber: selectedSMS.phone_number,
-                  messageBody: selectedSMS.message_content
-                });
-              }}
+              onPress={() => { openGeminiChat(selectedSMS); }}
             >
               <Text style={styles.chatButtonText}>🧠 Analizar con Gemini AI</Text>
             </TouchableOpacity>
@@ -474,43 +647,61 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <View style={styles.headerLeft}>
-            <TouchableOpacity onPress={onNavigateBack} style={styles.backButtonContainer}>
-              <Text style={styles.backButton}>← Volver</Text>
-            </TouchableOpacity>
+      {isSelecting ? (
+        <SelectionBar
+          count={selectedIds.size}
+          allSelected={selection.allSelected}
+          onExit={selection.clear}
+          onToggleAll={selection.toggleAll}
+          actions={[
+            { label: 'Eliminar', testID: 'selection-delete', onPress: handleBulkDelete, destructive: true },
+            { label: 'Es seguro', testID: 'selection-approve', onPress: handleBulkApprove },
+          ]}
+        />
+      ) : (
+        <View style={styles.header}>
+          <View style={styles.headerRow}>
             <View>
               <Text style={styles.title}>SMS en Cuarentena</Text>
               <Text style={styles.subtitle}>
-                {quarantinedSMS.length} mensajes esperando revisión
+                {withCount(quarantinedSMS.length, 'mensaje esperando', 'mensajes esperando')} revisión
               </Text>
             </View>
-          </View>
 
-          {/* Dedicated Test Data Button */}
-          <TouchableOpacity
-            style={styles.testButton}
-            onPress={async () => {
-              try {
-                await databaseService.addTestQuarantineMessages();
-                await loadQuarantinedSMS();
-                Alert.alert('Datos de Prueba', '✅ Se han inyectado 3 mensajes de prueba.');
-              } catch (e) {
-                Alert.alert('Error', 'No se pudieron inyectar los datos.');
-              }
-            }}
-          >
-            <Text style={styles.testButtonText}>⚡ TEST</Text>
-          </TouchableOpacity>
+            {/* Test data button: development builds only */}
+            {__DEV__ && (
+              <TouchableOpacity
+                style={styles.testButton}
+                onPress={async () => {
+                  try {
+                    await databaseService.addTestQuarantineMessages();
+                    await loadQuarantinedSMS();
+                    Alert.alert('Datos de Prueba', '✅ Se han inyectado 3 mensajes de prueba.');
+                  } catch (e) {
+                    Alert.alert('Error', 'No se pudieron inyectar los datos.');
+                  }
+                }}
+              >
+                <Text style={styles.testButtonText}>⚡ PRUEBA</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
-      </View>
+      )}
 
       <FlatList
         data={quarantinedSMS}
         renderItem={renderQuarantinedMessage}
+        extraData={selectedIds}
         keyExtractor={(item) => item.id.toString()}
         style={styles.list}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <EmptyState
+            title="No hay mensajes en cuarentena"
+            description="Los SMS sospechosos aparecerán aquí para que los revises."
+          />
+        }
         refreshing={false}
         onRefresh={loadQuarantinedSMS}
       />
@@ -520,43 +711,68 @@ export const QuarantineScreen: React.FC<Props> = ({ onNavigateBack }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   header: {
     paddingHorizontal: 16,
     paddingVertical: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: c.border,
   },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   subtitle: {
     fontSize: 14,
-    color: '#6B7280',
+    color: c.textMuted,
     marginTop: 4,
-  },
-  backButton: {
-    fontSize: 16,
-    color: '#2563EB',
-    fontWeight: '600',
   },
   list: {
     flex: 1,
+  },
+  listContent: {
+    flexGrow: 1,
   },
   messageCard: {
     margin: 8,
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
+    borderColor: c.dangerBorderStrong,
+    backgroundColor: c.dangerBg,
+  },
+  messageCardSelected: {
+    backgroundColor: c.infoBg,
+    borderColor: c.infoBorderStrong,
+  },
+  senderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: c.controlBorder,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: c.primary,
+    borderColor: c.infoBorderStrong,
+  },
+  checkmark: {
+    color: c.onSolid,
+    fontSize: 12,
+    fontWeight: 'bold',
   },
   messageHeader: {
     flexDirection: 'row',
@@ -566,15 +782,15 @@ const styles = StyleSheet.create({
   phoneNumber: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#DC2626',
+    color: c.dangerText,
   },
   timestamp: {
     fontSize: 12,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   previewContent: {
     fontSize: 14,
-    color: '#374151',
+    color: c.textSecondary,
     marginBottom: 12,
     lineHeight: 20,
   },
@@ -592,12 +808,12 @@ const styles = StyleSheet.create({
   },
   tapToReview: {
     fontSize: 12,
-    color: '#2563EB',
+    color: c.link,
     fontStyle: 'italic',
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -606,24 +822,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: c.border,
   },
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   closeButton: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
     justifyContent: 'center',
     alignItems: 'center',
   },
   closeButtonText: {
     fontSize: 18,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   smsDetails: {
     flex: 1,
@@ -632,44 +848,44 @@ const styles = StyleSheet.create({
   detailLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    color: c.textSecondary,
     marginTop: 16,
     marginBottom: 4,
   },
   detailValue: {
     fontSize: 16,
-    color: '#111827',
+    color: c.text,
   },
   safePreview: {
-    backgroundColor: '#F9FAFB',
+    backgroundColor: c.surfaceMuted,
     padding: 16,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: c.border,
     marginTop: 8,
   },
   safePreviewText: {
     fontSize: 14,
-    color: '#374151',
+    color: c.textSecondary,
     lineHeight: 20,
   },
   urlContainer: {
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
     padding: 12,
     borderRadius: 8,
     marginVertical: 4,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: c.border,
   },
   blockedURL: {
     fontSize: 13,
-    color: '#DC2626',
+    color: c.dangerText,
     fontFamily: 'monospace',
     marginBottom: 6,
   },
   analyzeText: {
     fontSize: 12,
-    color: '#2563EB',
+    color: c.link,
     fontStyle: 'italic',
   },
   analysisResultContainer: {
@@ -680,18 +896,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginBottom: 2,
   },
-  analysisSource: {
-    fontSize: 10,
-    color: '#6B7280',
-    marginBottom: 2,
-  },
   analysisDetails: {
     fontSize: 10,
-    color: '#6B7280',
+    color: c.textMuted,
     fontStyle: 'italic',
   },
   analyzingIndicator: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: c.infoBg,
     padding: 12,
     borderRadius: 8,
     marginTop: 16,
@@ -699,7 +910,7 @@ const styles = StyleSheet.create({
   },
   analyzingText: {
     fontSize: 14,
-    color: '#2563EB',
+    color: c.link,
     fontWeight: '500',
   },
   actionButtons: {
@@ -708,8 +919,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     padding: 20,
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF', // Ensure background covers content if overlaying
+    borderTopColor: c.border,
+    backgroundColor: c.surface, // Ensure background covers content if overlaying
   },
   actionButton: {
     paddingHorizontal: 16,
@@ -721,7 +932,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 4, // Horizontal spacing fallback for gap
   },
   actionButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontSize: 13, // Slightly smaller text to fit
     fontWeight: '600',
     textAlign: 'center',
@@ -740,31 +951,31 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   badgeNeutral: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#D1D5DB',
+    backgroundColor: c.background,
+    borderColor: c.border,
   },
   badgeDanger: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
+    backgroundColor: c.dangerBg,
+    borderColor: c.dangerBorderStrong,
   },
   badgeInfo: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#BFDBFE',
+    backgroundColor: c.infoBg,
+    borderColor: c.infoBorder,
   },
   badgeText: {
     fontSize: 10,
     fontWeight: 'bold',
-    color: '#374151',
+    color: c.textSecondary,
   },
   webSearchContainer: {
     marginTop: 20,
     paddingTop: 16,
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: c.border,
   },
   helperText: {
     fontSize: 12,
-    color: '#6B7280',
+    color: c.textMuted,
     marginBottom: 12,
   },
   webButtonsRow: {
@@ -778,31 +989,31 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
+    shadowColor: c.shadow,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.2,
     shadowRadius: 1.41,
     elevation: 2,
   },
   webButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
     fontSize: 12,
   },
   chatButton: {
     marginTop: 16,
-    backgroundColor: '#8B5CF6', // Violet/Purple for AI
+    backgroundColor: c.ai, // Violet/Purple for AI
     padding: 14,
     borderRadius: 12,
     alignItems: 'center',
-    shadowColor: '#8B5CF6',
+    shadowColor: c.ai,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 3,
     elevation: 4,
   },
   chatButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
     fontSize: 16,
   },
@@ -817,14 +1028,14 @@ const styles = StyleSheet.create({
   warningContainer: {
     marginTop: 8,
     padding: 8,
-    backgroundColor: '#FEF2F2',
+    backgroundColor: c.dangerBg,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: c.dangerBorder,
   },
   warningText: {
     fontSize: 12,
-    color: '#B91C1C',
+    color: c.dangerText,
     fontWeight: 'bold',
   },
   buttonGoogle: {
@@ -840,48 +1051,40 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flex: 1,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  backButtonContainer: {
-    marginRight: 16,
   },
   testButton: {
     padding: 8,
-    backgroundColor: '#FEF3C7',
+    backgroundColor: c.warningBg,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: c.warningBorder,
   },
   testButtonText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#B45309',
+    color: c.warningText,
   },
   scrollViewContent: {
     paddingBottom: 20,
   },
   actionButtonDelete: {
-    backgroundColor: '#DC2626',
+    backgroundColor: c.danger,
   },
   actionButtonBlock: {
-    backgroundColor: '#7C2D12',
+    backgroundColor: c.dangerDark,
   },
   actionButtonScan: {
-    backgroundColor: '#2563EB',
+    backgroundColor: c.primary,
   },
   actionButtonSafe: {
-    backgroundColor: '#059669',
+    backgroundColor: c.success,
   },
   threatLevelMalicious: {
-    backgroundColor: '#FEE2E2',
-    color: '#DC2626',
+    backgroundColor: c.dangerBgStrong,
+    color: c.dangerText,
   },
   threatLevelWarning: {
-    backgroundColor: '#FEF3E2',
-    color: '#D97706',
+    backgroundColor: c.warningBg,
+    color: c.warningText,
   },
-});
+}));

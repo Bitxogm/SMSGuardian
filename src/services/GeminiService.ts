@@ -9,7 +9,11 @@ export class GeminiService {
   private static readonly API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
   static async analyzeSMS(phoneNumber: string, messageBody: string): Promise<string> {
-    const prompt = `
+    return this.sendMessage(this.buildAnalysisPrompt(phoneNumber, messageBody));
+  }
+
+  static buildAnalysisPrompt(phoneNumber: string, messageBody: string): string {
+    return `
       Actúa como un experto en ciberseguridad analizando un SMS recibido en un móvil.
 
       Remitente: ${phoneNumber}
@@ -30,13 +34,11 @@ export class GeminiService {
       - Si el mensaje contiene un número de teléfono, dedica un bullet a ese número: "Número [número] detectado en el mensaje: verifica su reputación antes de llamar."
       - Sin introducciones ni despedidas.
     `;
-
-    return this.sendMessage(prompt);
   }
 
   static async sendMessage(text: string, history: ChatMessage[] = []): Promise<string> {
     if (!API_KEYS.geminiApiKey) {
-      throw new Error('Gemini API Key is missing');
+      throw new Error('Falta la clave de la API de Gemini');
     }
 
     const payload = {
@@ -66,14 +68,14 @@ export class GeminiService {
         } catch (e) {
           // Fallback if not JSON
         }
-        throw new Error(`Gemini API Error (${response.status}): ${errorMessage}`);
+        throw new Error(`Error de la API de Gemini (${response.status}): ${errorMessage}`);
       }
 
       const data = await response.json();
       const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text;
 
       if (!responseText) {
-        throw new Error('No response from Gemini');
+        throw new Error('Gemini no ha devuelto respuesta');
       }
 
       return responseText;

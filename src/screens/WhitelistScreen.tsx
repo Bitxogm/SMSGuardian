@@ -11,6 +11,8 @@ import {
 } from 'react-native';
 import { ContactsService } from '../services/ContactsService';
 import { PermissionsService } from '../services/PermissionsService';
+import { withCount } from '../utils/labels';
+import { createThemedStyles, useTheme } from '../theme/ThemeContext';
 
 interface Contact {
   id: string;
@@ -27,6 +29,8 @@ interface WhitelistContact {
 }
 
 export const WhitelistScreen: React.FC = () => {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [whitelistContacts, setWhitelistContacts] = useState<WhitelistContact[]>([]);
   const [deviceContacts, setDeviceContacts] = useState<Contact[]>([]);
   const [showAddContactModal, setShowAddContactModal] = useState(false);
@@ -70,10 +74,10 @@ export const WhitelistScreen: React.FC = () => {
   const handleAddContactToWhitelist = async (contact: Contact) => {
     try {
       await ContactsService.addToWhitelist(contact.phoneNumber, contact.name);
-      Alert.alert('Añadido', `${contact.name} ha sido añadido a la whitelist`);
+      Alert.alert('Añadido', `${contact.name} ha sido añadido a la lista blanca`);
       loadWhitelistContacts();
     } catch (error) {
-      Alert.alert('Error', 'No se pudo añadir el contacto a la whitelist');
+      Alert.alert('Error', 'No se pudo añadir el contacto a la lista blanca');
     }
   };
 
@@ -85,7 +89,7 @@ export const WhitelistScreen: React.FC = () => {
 
     try {
       await ContactsService.addToWhitelist(manualContactPhone.trim(), manualContactName.trim());
-      Alert.alert('Añadido', 'Contacto añadido a la whitelist correctamente');
+      Alert.alert('Añadido', 'Contacto añadido a la lista blanca correctamente');
       setManualContactName('');
       setManualContactPhone('');
       setShowManualAddModal(false);
@@ -97,7 +101,7 @@ export const WhitelistScreen: React.FC = () => {
 
   const handleRemoveFromWhitelist = async (id: number, contactName: string) => {
     Alert.alert(
-      'Eliminar de Whitelist',
+      'Eliminar de la lista blanca',
       `¿Estás seguro de que quieres eliminar ${contactName} de la lista blanca?`,
       [
         { text: 'Cancelar', style: 'cancel' },
@@ -107,7 +111,7 @@ export const WhitelistScreen: React.FC = () => {
           onPress: async () => {
             try {
               await ContactsService.removeFromWhitelist(id);
-              Alert.alert('Eliminado', 'Contacto eliminado de la whitelist');
+              Alert.alert('Eliminado', 'Contacto eliminado de la lista blanca');
               loadWhitelistContacts();
             } catch (error) {
               Alert.alert('Error', 'No se pudo eliminar el contacto');
@@ -121,7 +125,7 @@ export const WhitelistScreen: React.FC = () => {
   const syncAllContacts = async () => {
     Alert.alert(
       'Sincronizar Contactos',
-      '¿Quieres añadir TODOS tus contactos a la whitelist?',
+      '¿Quieres añadir TODOS tus contactos a la lista blanca?',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -129,7 +133,7 @@ export const WhitelistScreen: React.FC = () => {
           onPress: async () => {
             try {
               const result = await ContactsService.syncAllContacts();
-              Alert.alert('Sincronización Completa', `${result.added} contactos añadidos a la whitelist`);
+              Alert.alert('Sincronización Completa', `${withCount(result.added, 'contacto añadido', 'contactos añadidos')} a la lista blanca`);
               loadWhitelistContacts();
             } catch (error) {
               Alert.alert('Error', 'No se pudieron sincronizar todos los contactos');
@@ -201,7 +205,7 @@ export const WhitelistScreen: React.FC = () => {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Gestionar Whitelist</Text>
+        <Text style={styles.headerTitle}>Lista Blanca</Text>
       </View>
 
       <View style={styles.buttonContainer}>
@@ -232,7 +236,7 @@ export const WhitelistScreen: React.FC = () => {
 
       <View style={styles.listHeader}>
         <Text style={styles.listSectionTitle}>
-          Contactos en Whitelist ({whitelistContacts.length})
+          Contactos de confianza ({whitelistContacts.length})
         </Text>
       </View>
 
@@ -244,9 +248,9 @@ export const WhitelistScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <Text style={styles.emptyText}>No hay contactos en la whitelist</Text>
+            <Text style={styles.emptyText}>No hay contactos en la lista blanca</Text>
             <Text style={styles.emptySubtext}>
-              Los contactos añadidos nunca serán bloqueados
+              Sus mensajes no se bloquean; si son peligrosos, van a cuarentena
             </Text>
           </View>
         }
@@ -274,6 +278,7 @@ export const WhitelistScreen: React.FC = () => {
             <TextInput
               style={styles.searchInput}
               placeholder="Buscar contactos..."
+              placeholderTextColor={colors.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
@@ -308,7 +313,7 @@ export const WhitelistScreen: React.FC = () => {
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Añadir Contacto</Text>
             <Text style={styles.modalSubtitle}>
-              Introduce los datos del contacto a añadir a la whitelist
+              Introduce los datos del contacto a añadir a la lista blanca
             </Text>
 
             <TextInput
@@ -316,6 +321,7 @@ export const WhitelistScreen: React.FC = () => {
               value={manualContactName}
               onChangeText={setManualContactName}
               placeholder="Nombre del contacto"
+              placeholderTextColor={colors.textMuted}
               autoFocus={true}
             />
 
@@ -324,6 +330,7 @@ export const WhitelistScreen: React.FC = () => {
               value={manualContactPhone}
               onChangeText={setManualContactPhone}
               placeholder="+34600123456"
+              placeholderTextColor={colors.textMuted}
               keyboardType="phone-pad"
             />
 
@@ -353,15 +360,15 @@ export const WhitelistScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles(c => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   header: {
     paddingVertical: 16,
     paddingHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     marginBottom: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -369,7 +376,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   buttonContainer: {
     paddingHorizontal: 16,
@@ -382,10 +389,10 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   whitelistActionButton: {
-    backgroundColor: '#3B82F6',
+    backgroundColor: c.primary,
   },
   buttonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
   },
   listHeader: {
@@ -395,7 +402,7 @@ const styles = StyleSheet.create({
   listSectionTitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#6B7280',
+    color: c.textMuted,
   },
   whitelistContactsList: {
     paddingHorizontal: 16,
@@ -405,7 +412,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderRadius: 8,
     marginBottom: 8,
   },
@@ -414,7 +421,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderRadius: 8,
     marginBottom: 8,
   },
@@ -424,24 +431,24 @@ const styles = StyleSheet.create({
   contactName: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   contactPhone: {
     fontSize: 14,
-    color: '#4B5563',
+    color: c.textSecondary,
   },
   contactDetails: {
     fontSize: 12,
-    color: '#9CA3AF',
+    color: c.textMuted,
   },
   addContactButton: {
-    backgroundColor: '#10B981',
+    backgroundColor: c.success,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 6,
   },
   addContactButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
   },
   removeContactButton: {
@@ -457,46 +464,47 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#6B7280',
+    color: c.textMuted,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#9CA3AF',
+    color: c.textMuted,
     marginTop: 4,
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#111827',
+    color: c.text,
   },
   closeButton: {
     padding: 4,
   },
   closeButtonText: {
     fontSize: 20,
-    color: '#6B7280',
+    color: c.textMuted,
   },
   searchContainer: {
     padding: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: c.border,
   },
   searchInput: {
-    backgroundColor: '#F3F4F6',
+    backgroundColor: c.background,
     padding: 10,
     borderRadius: 8,
+    color: c.text,
   },
   contactsList: {
     paddingHorizontal: 16,
@@ -504,27 +512,28 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: c.overlay,
     justifyContent: 'center',
     alignItems: 'center',
   },
   modalContent: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: c.surface,
     width: '85%',
     padding: 24,
     borderRadius: 16,
   },
   modalSubtitle: {
     fontSize: 14,
-    color: '#6B7280',
+    color: c.textMuted,
     marginBottom: 16,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#D1D5DB',
+    borderColor: c.border,
     borderRadius: 8,
     padding: 10,
     marginBottom: 12,
+    color: c.text,
   },
   modalFooter: {
     flexDirection: 'row',
@@ -538,17 +547,17 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   cancelButton: {
-    backgroundColor: '#E5E7EB',
+    backgroundColor: c.neutralButton,
   },
   cancelButtonText: {
-    color: '#374151',
+    color: c.textSecondary,
     fontWeight: 'bold',
   },
   confirmButton: {
-    backgroundColor: '#3B82F6',
+    backgroundColor: c.primary,
   },
   confirmButtonText: {
-    color: '#FFFFFF',
+    color: c.onSolid,
     fontWeight: 'bold',
   },
-});
+}));

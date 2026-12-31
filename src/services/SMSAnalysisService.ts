@@ -1,8 +1,8 @@
 import { PhoneNumberReputationService, ReputationResult } from './PhoneNumberReputationService';
-import { extractDomain } from '../utils/urlUtils';
+import { extractDomain, isShortenerHost } from '../utils/urlUtils';
 import { ContactsService } from './ContactsService';
 import { databaseService } from './DatabaseService';
-import { APP_CONFIG, SUSPICIOUS_PATTERNS, URL_SHORTENERS } from '../config/AppConfig';
+import { APP_CONFIG, SUSPICIOUS_PATTERNS } from '../config/AppConfig';
 import { URLThreatAnalyzer } from './URLThreatAnalyzer';
 import { SMSMessage } from '../types/SMS';
 
@@ -17,22 +17,6 @@ export class SMSAnalysisService {
   }> {
 
     try {
-      // 0. NUEVO: Verificar si está en contactos (whitelist automática)
-      try {
-        const isContact = await ContactsService.isInContacts(phoneNumber);
-        if (isContact) {
-          return {
-            shouldBlock: false,
-            shouldQuarantine: false,
-            reason: 'Contact whitelist',
-            threatLevel: 'safe',
-            suspiciousScore: 0
-          };
-        }
-      } catch (e) {
-        console.warn('Contacts check failed, proceeding:', e);
-      }
-
       // 0.5. NUEVO: Análisis de Reputación del Número
       // Initialize with default safe values conforming to ReputationResult
       let reputation: ReputationResult = {
@@ -45,8 +29,7 @@ export class SMSAnalysisService {
       };
 
       try {
-        reputation = await PhoneNumberReputationService.analyzeNumberAsync(phoneNumber);
-        console.log(`Reputation Analysis: ${phoneNumber} - ${reputation.riskLevel} (${reputation.score})`);
+        reputation = PhoneNumberReputationService.analyzeNumber(phoneNumber);
       } catch (e) {
         console.warn('Reputation check failed, proceeding:', e);
       }
@@ -63,6 +46,9 @@ export class SMSAnalysisService {
         };
       }
 
+      // The user's own blacklist above always wins over the whitelist
+      const isContact = await ContactsService.isInContacts(phoneNumber);
+
       // 2. Analyze message content
       const contentScore = this.analyzeContent(messageContent);
 
@@ -77,7 +63,7 @@ export class SMSAnalysisService {
         const cleanSenderNum = phoneNumber.replace(/\s/g, '');
         if (cleanBodyNum === cleanSenderNum) continue;
 
-        const rep = await PhoneNumberReputationService.analyzeNumberAsync(number);
+        const rep = PhoneNumberReputationService.analyzeNumber(number);
         bodyPhoneDetails.push(rep);
         // Si el número es sospechoso, añadimos su puntuación
         if (rep.riskLevel !== 'SAFE' && rep.riskLevel !== 'NEUTRAL') {
@@ -87,7 +73,35 @@ export class SMSAnalysisService {
 
       // 4. Check for suspicious URLs
       const urls = this.extractURLs(messageContent);
-      const urlScore = await this.analyzeURLs(urls);
+      // Links sent by a contact are private conversation: judge them offline, never send them to third parties
+      const urlScore = await this.analyzeURLs(urls, isContact);
+
+      // Contact numbers can be spoofed or their phone stolen, so they are analysed too. But people who know
+      // each other talk about money and parcels: only a risky link or a known bad number counts, and the
+      // message is never blocked, just quarantined.
+      if (isContact) {
+        const contactScore = contentScore + urlScore + bodyPhoneScore;
+        const isDangerous = urlScore + bodyPhoneScore > 0 && contactScore >= APP_CONFIG.security.maliciousThreshold;
+        return {
+          shouldBlock: false,
+          shouldQuarantine: isDangerous,
+          reason: isDangerous ? 'Dangerous message from contact' : 'Contact whitelist',
+          threatLevel: isDangerous ? 'suspicious' : 'safe',
+          suspiciousScore: contactScore,
+          reputationDetails: { sender: reputation, bodyNumbers: bodyPhoneDetails }
+        };
+      }
+
+      if (urls.length === 0 && bodyPhoneNumbers.length === 0 && this.isVerificationCode(phoneNumber, messageContent)) {
+        return {
+          shouldBlock: false,
+          shouldQuarantine: false,
+          reason: 'Verification code',
+          threatLevel: 'safe',
+          suspiciousScore: 0,
+          reputationDetails: { sender: reputation, bodyNumbers: bodyPhoneDetails }
+        };
+      }
 
       // 5. Calculate total suspicious score
       // Score = Content + URL + Reputation + BodyPhones
@@ -95,7 +109,10 @@ export class SMSAnalysisService {
       console.log(`Final Analysis: Content(${contentScore}) + URL(${urlScore}) + Rep(${reputation.score}) + BodyPhones(${bodyPhoneScore}) = ${totalScore}`);
 
       // 6. Determine action based on score
-      if (totalScore >= APP_CONFIG.security.maliciousThreshold) {
+      // Words alone never block: without a link, a number to call or a dangerous sender there is nothing
+      // to fall for, and genuine bank notices use the same vocabulary. Those go to quarantine instead.
+      const canBlock = urls.length > 0 || bodyPhoneNumbers.length > 0 || reputation.riskLevel === 'DANGEROUS';
+      if (canBlock && totalScore >= APP_CONFIG.security.maliciousThreshold) {
         const primaryReason = reputation.score > 70 ? (reputation.label || 'High Risk Number') :
           bodyPhoneScore > 70 ? 'High Risk number in body' : 'High suspicious score';
 
@@ -152,6 +169,19 @@ export class SMSAnalysisService {
         suspiciousScore: 0
       };
     }
+  }
+
+  /**
+   * One-time code from a service: a sender name or short number, never a personal phone, because
+   * "send me the code you just received" is a scam. Callers must rule out links and phone numbers first.
+   */
+  private static isVerificationCode(sender: string, content: string): boolean {
+    const isServiceSender = /[a-z]/i.test(sender) || /^\d{3,6}$/.test(sender.replace(/\s/g, ''));
+    const text = content.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const mentionsCode = /\b(codigo|clave|code|otp|pin)\b/.test(text);
+    const hasCode = /(?<!\d)\d{4,8}(?!\d)|(?<!\d)\d{3}[ -]\d{3}(?!\d)/.test(text);
+    const asksForReply = /\b(responda|responde|reenvi\w*|envienos|envianos|enviame|reply|forward)\b/.test(text);
+    return isServiceSender && mentionsCode && hasCode && !asksForReply;
   }
 
   private static analyzeContent(content: string): number {
@@ -236,25 +266,24 @@ export class SMSAnalysisService {
     return matches.map(m => m.trim());
   }
 
-  private static async analyzeURLs(urls: string[]): Promise<number> {
+  private static async analyzeURLs(urls: string[], localOnly = false): Promise<number> {
     let score = 0;
 
     for (const url of urls) {
       // Check for URL shorteners
       const domain = extractDomain(url);
-      if (URL_SHORTENERS.includes(domain)) {
+      if (isShortenerHost(domain)) {
         score += 30; // High suspicion for shorteners
-        console.log(`Suspicious: URL shortener detected (${domain})`);
       }
 
       try {
-        const analysis = await URLThreatAnalyzer.analyzeURL(url);
-        console.log(`URL Analysis: ${url} - ${analysis.isMalicious ? 'MALICIOUS' : 'SAFE'} (${analysis.confidence}%)`);
+        const analysis = await URLThreatAnalyzer.analyzeURL(url, { localOnly });
 
-        if (analysis.isMalicious) {
+        // A clean URL adds nothing; an unverified one only carries its local risk points
+        if (analysis.verdict === 'malicious') {
           score += analysis.confidence;
-        } else {
-          score += Math.min(analysis.confidence / 4, 15);
+        } else if (analysis.verdict === 'unverified') {
+          score += analysis.localRiskScore;
         }
       } catch (error) {
         console.error('Error analyzing URL:', error);
@@ -274,7 +303,7 @@ export class SMSAnalysisService {
       const smsMessage: Omit<SMSMessage, 'id'> = {
         phoneNumber: smsData.phoneNumber,
         messageContent: smsData.messageContent,
-        timestamp: Date.now(),
+        timestamp: smsData.timestamp || Date.now(),
         isBlocked: analysis.shouldBlock,
         blockReason: analysis.reason,
         threatLevel: analysis.threatLevel,

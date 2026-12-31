@@ -20,19 +20,14 @@ jest.mock('../src/services/ContactsService', () => ({
 
 jest.mock('../src/services/PhoneNumberReputationService', () => ({
   PhoneNumberReputationService: {
-    analyzeNumber: jest.fn().mockImplementation((num: string) => ({
-      phoneNumber: num,
-      riskLevel: 'NEUTRAL',
-      score: 0,
-    })),
-    analyzeNumberAsync: jest.fn().mockImplementation(async (num: string) => {
-      // Simular reporte web para números específicos usados en el timo
+    analyzeNumber: jest.fn().mockImplementation((num: string) => {
+      // Simular la lista local con los números específicos usados en el timo
       if (num.includes('931845156') || num.includes('612203803')) {
         return {
           phoneNumber: num,
           riskLevel: 'DANGEROUS',
           score: 85,
-          label: 'Web-Reported Spam',
+          label: 'Known Scam Number',
           details: 'Reported malicious'
         };
       }
@@ -115,7 +110,7 @@ describe('SMSAnalysisService Smishing Detection', () => {
     expect(result.threatLevel).toBe('safe');
   });
 
-  it('should flag a message with a web-reported spam number in the body', async () => {
+  it('should flag a message with a known scam number in the body', async () => {
     const message = "Si no lo reconoce llame al 931845156";
     const result = await SMSAnalysisService.analyzeSMS('+34600000000', message);
 

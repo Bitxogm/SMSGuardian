@@ -1,9 +1,13 @@
 import SQLite, { SQLiteDatabase } from 'react-native-sqlite-storage';
 import { APP_CONFIG } from '../config/AppConfig';
 import { SMSMessage, SpamNumber } from '../types/SMS';
+import { phoneVariants, SQL_STRIPPED_PHONE } from '../utils/phoneUtils';
 
-SQLite.DEBUG(true);
+// Never enable SQLite.DEBUG: it writes every statement with its parameters, SMS bodies included, to logcat
 SQLite.enablePromise(true);
+
+// Older SQLite builds bundled with Android cap bound parameters at 999 per statement
+const BULK_DELETE_CHUNK_SIZE = 500;
 
 class DatabaseService {
   private database: SQLiteDatabase | null = null;
@@ -20,11 +24,76 @@ class DatabaseService {
       });
 
       await this.createTables();
+      await this.purgeDeletedQuarantineOnce();
+      await this.purgePreloadedContactsOnce();
+      await this.purgePreloadedSpamOnce();
       await this.loadInitialData();
       console.log('Database initialized successfully');
     } catch (error) {
       console.error('Error initializing database:', error);
       throw error;
+    }
+  }
+
+  // Before B1, "Eliminar" only marked rows as reviewed: remove those leftovers once
+  private async purgeDeletedQuarantineOnce(): Promise<void> {
+    const flag = 'purge_deleted_quarantine_v1';
+    try {
+      if ((await this.getSetting(flag)) === 'done') return;
+
+      const [result] = await this.database!.executeSql(
+        "DELETE FROM quarantined_sms WHERE user_action = 'deleted'"
+      );
+      await this.setSetting(flag, 'done');
+      console.log(`Purged ${result.rowsAffected} deleted quarantine rows`);
+    } catch (error) {
+      console.error('Error purging deleted quarantine rows:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  // Earlier builds preloaded three test contacts into the whitelist, which made those senders
+  // skip analysis. Remove them once, only if number, source and original name all still match.
+  private async purgePreloadedContactsOnce(): Promise<void> {
+    const flag = 'purge_preloaded_contacts_v1';
+    try {
+      if ((await this.getSetting(flag)) === 'done') return;
+
+      // Parameterised so a driver error message never echoes the numbers into the log
+      const [result] = await this.database!.executeSql(
+        `DELETE FROM user_contacts
+         WHERE source = 'preloaded'
+           AND ((phone_number = ? AND contact_name = ?)
+             OR (phone_number = ? AND contact_name = ?)
+             OR (phone_number = ? AND contact_name = ?))`,
+        ['+34600000000', 'Contacto Seguro', '+34700000000', 'Familia', '+34800000000', 'Trabajo']
+      );
+      await this.setSetting(flag, 'done');
+      console.log(`Purged ${result.rowsAffected} preloaded test contacts`);
+    } catch (error) {
+      console.error('Error purging preloaded test contacts:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  // Earlier builds re-inserted three sample spam numbers on every initialize(), reactivating
+  // them after the user removed them. Delete them once if number, source and type still match.
+  private async purgePreloadedSpamOnce(): Promise<void> {
+    const flag = 'purge_preloaded_spam_v1';
+    try {
+      if ((await this.getSetting(flag)) === 'done') return;
+
+      // Parameterised so a driver error message never echoes the numbers into the log
+      const [result] = await this.database!.executeSql(
+        `DELETE FROM spam_numbers
+         WHERE source = 'preloaded'
+           AND ((phone_number = ? AND spam_type = ?)
+             OR (phone_number = ? AND spam_type = ?)
+             OR (phone_number = ? AND spam_type = ?))`,
+        ['+34666000001', 'phishing', '+34900000002', 'commercial', '+34911000003', 'scam']
+      );
+      await this.setSetting(flag, 'done');
+      console.log(`Purged ${result.rowsAffected} preloaded spam numbers`);
+    } catch (error) {
+      console.error('Error purging preloaded spam numbers:', error instanceof Error ? error.message : error);
     }
   }
 
@@ -132,26 +201,6 @@ class DatabaseService {
   }
 
   private async loadInitialData(): Promise<void> {
-    // Números spam españoles (ejemplos)
-    const spanishSpamNumbers = [
-      { phone: '+34666000001', type: 'phishing' },
-      { phone: '+34900000002', type: 'commercial' },
-      { phone: '+34911000003', type: 'scam' },
-    ];
-
-    // Añadir contactos de ejemplo para testing (solo si no existen)
-    const existingContacts = await this.getWhitelistContactsCount();
-    if (existingContacts === 0) {
-      await this.addContact('+34600000000', 'Contacto Seguro', 'preloaded');
-      await this.addContact('+34700000000', 'Familia', 'preloaded');
-      await this.addContact('+34800000000', 'Trabajo', 'preloaded');
-    }
-
-    // Cargar números spam
-    for (const spam of spanishSpamNumbers) {
-      await this.addSpamNumber(spam.phone, spam.type as any, 'preloaded');
-    }
-
     // Configuraciones por defecto
     await this.setSetting('protection_level', 'balanced');
     await this.setSetting('enable_url_analysis', 'true');
@@ -193,6 +242,19 @@ class DatabaseService {
   // GESTIÓN DE NÚMEROS SPAM
   // =============================================================================
 
+  // WHERE fragment and parameters matching a number however it was written when saved
+  private phoneMatch(phoneNumber: string): { clause: string; params: string[] } {
+    const params = phoneVariants(phoneNumber);
+    return { clause: `${SQL_STRIPPED_PHONE} IN (${params.map(() => '?').join(', ')})`, params };
+  }
+
+  // Reuses the stored spelling of a number so adding it in another format does not duplicate it
+  private async storedPhone(table: 'spam_numbers' | 'user_contacts', phoneNumber: string): Promise<string> {
+    const { clause, params } = this.phoneMatch(phoneNumber);
+    const [results] = await this.database!.executeSql(`SELECT phone_number FROM ${table} WHERE ${clause} LIMIT 1`, params);
+    return results.rows.length > 0 ? results.rows.item(0).phone_number : phoneNumber;
+  }
+
   async addSpamNumber(phoneNumber: string, spamType: SpamNumber['spamType'], source: string = 'manual'): Promise<void> {
     if (!this.database) throw new Error('Database not initialized');
 
@@ -203,8 +265,7 @@ class DatabaseService {
         VALUES (?, ?, ?, ?)
       `;
       const confidence = source === 'community' ? 80 : 60;
-      await this.database.executeSql(query, [phoneNumber, spamType, source, confidence]);
-      console.log(`Added spam number: ${phoneNumber} (${spamType})`);
+      await this.database.executeSql(query, [await this.storedPhone('spam_numbers', phoneNumber), spamType, source, confidence]);
     } catch (error) {
       console.error('Error adding spam number:', error);
       throw error;
@@ -219,12 +280,12 @@ class DatabaseService {
     if (!this.database) throw new Error('Database not initialized');
 
     try {
-      const query = 'SELECT * FROM spam_numbers WHERE phone_number = ? AND is_active = 1';
-      const [results] = await this.database.executeSql(query, [phoneNumber]);
+      const { clause, params } = this.phoneMatch(phoneNumber);
+      const query = `SELECT * FROM spam_numbers WHERE ${clause} AND is_active = 1`;
+      const [results] = await this.database.executeSql(query, params);
 
       if (results.rows.length > 0) {
         const item = results.rows.item(0);
-        console.log('Found spam number:', item);
         return {
           id: item.id,
           phone_number: item.phone_number,
@@ -308,8 +369,7 @@ class DatabaseService {
 
     try {
       const query = 'INSERT OR REPLACE INTO user_contacts (phone_number, contact_name, source) VALUES (?, ?, ?)';
-      await this.database.executeSql(query, [phoneNumber, contactName, source]);
-      console.log(`Added contact to whitelist: ${phoneNumber} (${contactName}) - ${source}`);
+      await this.database.executeSql(query, [await this.storedPhone('user_contacts', phoneNumber), contactName, source]);
     } catch (error) {
       console.error('Error adding contact:', error);
       throw error;
@@ -376,8 +436,9 @@ class DatabaseService {
     if (!this.database) return false;
 
     try {
-      const query = 'SELECT COUNT(*) as count FROM user_contacts WHERE phone_number = ? AND is_whitelisted = 1';
-      const [results] = await this.database.executeSql(query, [phoneNumber]);
+      const { clause, params } = this.phoneMatch(phoneNumber);
+      const query = `SELECT COUNT(*) as count FROM user_contacts WHERE ${clause} AND is_whitelisted = 1`;
+      const [results] = await this.database.executeSql(query, params);
       return results.rows.item(0).count > 0;
     } catch (error) {
       console.error('Error checking if contact exists:', error);
@@ -444,7 +505,6 @@ class DatabaseService {
     try {
       const query = 'UPDATE user_contacts SET contact_name = ? WHERE id = ?';
       await this.database.executeSql(query, [contactName, id]);
-      console.log(`Updated contact: ID ${id} -> ${contactName}`);
     } catch (error) {
       console.error('Error updating contact:', error);
       throw error;
@@ -475,40 +535,6 @@ class DatabaseService {
     }
   }
 
-  async importContacts(contacts: Array<{ phoneNumber: string, name: string, source?: string }>): Promise<number> {
-    if (!this.database) return 0;
-
-    try {
-      let importedCount = 0;
-
-      // Usar transacción para mejor rendimiento
-      await this.database.transaction(async (tx) => {
-        for (const contact of contacts) {
-          try {
-            const query = 'INSERT OR IGNORE INTO user_contacts (phone_number, contact_name, source) VALUES (?, ?, ?)';
-            const result = await tx.executeSql(query, [
-              contact.phoneNumber,
-              contact.name,
-              contact.source || 'sync'
-            ]);
-
-            if (result[1].rowsAffected > 0) {
-              importedCount++;
-            }
-          } catch (error) {
-            console.log(`Skipped importing ${contact.name}: ${error}`);
-          }
-        }
-      });
-
-      console.log(`Import completed: ${importedCount} contacts imported`);
-      return importedCount;
-    } catch (error) {
-      console.error('Error importing contacts:', error);
-      throw error;
-    }
-  }
-
   // =============================================================================
   // GESTIÓN DE SMS BLOQUEADOS
   // =============================================================================
@@ -531,7 +557,6 @@ class DatabaseService {
         sms.containsUrls ? 1 : 0,
         JSON.stringify(sms.analyzedUrls || [])
       ]);
-      console.log('Blocked SMS logged:', sms.phoneNumber);
     } catch (error) {
       console.error('Error logging blocked SMS:', error);
     }
@@ -593,7 +618,7 @@ class DatabaseService {
   async getQuarantinedSMS(): Promise<any[]> {
     if (!this.database) return [];
 
-    const query = 'SELECT * FROM quarantined_sms ORDER BY date_quarantined DESC LIMIT 50';
+    const query = 'SELECT * FROM quarantined_sms WHERE is_reviewed = 0 ORDER BY date_quarantined DESC LIMIT 50';
     const [results] = await this.database.executeSql(query);
 
     const messages: any[] = [];
@@ -621,42 +646,71 @@ class DatabaseService {
     const query = 'UPDATE quarantined_sms SET is_reviewed = 1, user_action = ? WHERE id = ?';
     await this.database.executeSql(query, [userAction, id]);
   }
-  async isNumberBlacklisted(phoneNumber: string): Promise<boolean> {
-    if (!this.database) return false;
-    try {
-      const query = 'SELECT COUNT(*) as count FROM spam_numbers WHERE phone_number = ? AND is_active = 1';
-      const [results] = await this.database.executeSql(query, [phoneNumber]);
-      return results.rows.item(0).count > 0;
-    } catch (error) {
-      console.error('Error checking blacklist:', error);
-      return false;
+
+  async deleteQuarantinedSMS(id: number): Promise<void> {
+    if (!this.database) throw new Error('Database not initialized');
+
+    await this.database.executeSql('DELETE FROM quarantined_sms WHERE id = ?', [id]);
+  }
+
+  async deleteQuarantinedSMSBatch(ids: number[]): Promise<void> {
+    await this.deleteRowsById('quarantined_sms', ids);
+  }
+
+  async deleteBlockedMessages(ids: number[]): Promise<void> {
+    await this.deleteRowsById('blocked_sms', ids);
+  }
+
+  // All-or-nothing: every chunk runs in one transaction, so a failed chunk rolls back the others.
+  private async deleteRowsById(table: 'inbox' | 'quarantined_sms' | 'blocked_sms', ids: number[]): Promise<void> {
+    const uniqueIds = Array.from(new Set(ids));
+    if (uniqueIds.length === 0) return;
+    if (!this.database) throw new Error('Database not initialized');
+
+    const chunks: number[][] = [];
+    for (let i = 0; i < uniqueIds.length; i += BULK_DELETE_CHUNK_SIZE) {
+      chunks.push(uniqueIds.slice(i, i + BULK_DELETE_CHUNK_SIZE));
     }
+
+    // Queue every statement synchronously: awaiting inside the callback yields the event loop and
+    // the plugin may finalize the transaction before the remaining statements are added.
+    await this.database.transaction(tx => {
+      for (const chunk of chunks) {
+        tx.executeSql(`DELETE FROM ${table} WHERE id IN (${chunk.map(() => '?').join(', ')})`, chunk);
+      }
+    });
+  }
+  // Strict variant: throws so callers that must not lose the SMS can react
+  async addInboxSMS(sms: { phoneNumber: string, messageContent: string, timestamp: number }): Promise<void> {
+    if (!this.database) throw new Error('Database not initialized');
+
+    // DUPLICATE CHECK: Verify if this message already exists (same content, phone, and similar timestamp)
+    const checkQuery = `
+      SELECT id FROM inbox
+      WHERE phone_number = ?
+      AND message_content = ?
+      AND ABS(timestamp - ?) < 2000
+    `;
+    // Check within 2 seconds window to handle minor timestamp differences or exact matches
+    const [results] = await this.database.executeSql(checkQuery, [sms.phoneNumber, sms.messageContent, sms.timestamp]);
+
+    if (results.rows.length > 0) {
+      console.log('Skipping duplicate SMS log');
+      return;
+    }
+
+    const query = `
+      INSERT INTO inbox (phone_number, message_content, timestamp)
+      VALUES (?, ?, ?)
+    `;
+    await this.database.executeSql(query, [sms.phoneNumber, sms.messageContent, sms.timestamp]);
+    console.log('Logged SMS to Inbox');
   }
 
   async logInbox(sms: { phoneNumber: string, messageContent: string, timestamp: number }): Promise<void> {
     if (!this.database) return;
     try {
-      // DUPLICATE CHECK: Verify if this message already exists (same content, phone, and similar timestamp)
-      const checkQuery = `
-        SELECT id FROM inbox 
-        WHERE phone_number = ? 
-        AND message_content = ? 
-        AND ABS(timestamp - ?) < 2000 
-      `;
-      // Check within 2 seconds window to handle minor timestamp differences or exact matches
-      const [results] = await this.database.executeSql(checkQuery, [sms.phoneNumber, sms.messageContent, sms.timestamp]);
-
-      if (results.rows.length > 0) {
-        console.log('Skipping duplicate SMS log');
-        return;
-      }
-
-      const query = `
-        INSERT INTO inbox (phone_number, message_content, timestamp)
-        VALUES (?, ?, ?)
-      `;
-      await this.database.executeSql(query, [sms.phoneNumber, sms.messageContent, sms.timestamp]);
-      console.log('Logged SMS to Inbox');
+      await this.addInboxSMS(sms);
     } catch (error) {
       console.error('Error logging to inbox:', error);
     }
@@ -723,6 +777,11 @@ class DatabaseService {
       throw error;
     }
   }
+
+  async deleteInboxMessages(ids: number[]): Promise<void> {
+    await this.deleteRowsById('inbox', ids);
+  }
+
   async addTestQuarantineMessages(): Promise<void> {
     if (!this.database) return;
 
