@@ -23,10 +23,7 @@ public class SMSReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        Log.e(TAG, "onReceive Triggered! Action: " + intent.getAction());
         if (Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction()) || Telephony.Sms.Intents.SMS_DELIVER_ACTION.equals(intent.getAction())) {
-            Log.e(TAG, "SMS_RECEIVED intent received - DEBUG MODE");
-
             try {
                 // All parts of a multipart SMS arrive in one intent: join them into one message
                 SmsMessage[] parts = Telephony.Sms.Intents.getMessagesFromIntent(intent);
@@ -45,9 +42,7 @@ public class SMSReceiver extends BroadcastReceiver {
                 String messageBody = body.toString();
                 long timestamp = parts[0].getTimestampMillis();
 
-                Log.e(TAG, "SMS intercepted from: " + phoneNumber);
-                Log.e(TAG, "Message: " + messageBody);
-
+                // Never log the sender or the body: logcat is readable over adb and in bug reports
                 String key = SMSModule.messageKey(phoneNumber, messageBody, timestamp);
                 if (!isFirstDelivery(key)) {
                     Log.d(TAG, "Duplicate delivery ignored (" + intent.getAction() + ", " + parts.length + " part(s))");

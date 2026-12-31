@@ -248,7 +248,6 @@ export const QuarantineScreen: React.FC = () => {
     if (isAnalyzing) return;
 
     setIsAnalyzing(true);
-    console.log('Starting URL analysis:', url);
 
     try {
       // Usar tu URLThreatAnalyzer con APIs configuradas
@@ -266,13 +265,6 @@ export const QuarantineScreen: React.FC = () => {
           `🔍 URL: ${result.url.length > 40 ? result.url.substring(0, 40) + '...' : result.url}\n\n${message}`,
           [
             { text: 'OK' },
-            ...(result.isMalicious ? [{
-              text: 'Reportar',
-              style: 'destructive' as const,
-              onPress: () => {
-                Alert.alert('Reportado', 'URL marcada como maliciosa en la base de datos local');
-              }
-            }] : []),
             ...(result.verdict === 'unverified' && selectedSMS ? [geminiButton(selectedSMS)] : [])
           ]
         );
@@ -321,7 +313,7 @@ export const QuarantineScreen: React.FC = () => {
         setUrlAnalysisResults(prev => ({ ...prev, [url]: result }));
         results.push(result);
       } catch (error) {
-        console.error('Error scanning URL:', url, error);
+        console.error('Error scanning URL:', error);
         failedCount++;
       }
     }
@@ -557,14 +549,6 @@ export const QuarantineScreen: React.FC = () => {
                   );
                 })}
               </>
-            )}
-
-            {isAnalyzing && (
-              <View style={styles.analyzingIndicator}>
-                <Text style={styles.analyzingText}>
-                  🔍 Consultando servicios de seguridad...
-                </Text>
-              </View>
             )}
 
             {isAnalyzing && (

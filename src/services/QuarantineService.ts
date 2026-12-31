@@ -24,7 +24,6 @@ export class QuarantineService {
   }): Promise<void> {
     try {
       await databaseService.quarantineSMS(smsData);
-      console.log('SMS quarantined:', smsData.phoneNumber);
     } catch (error) {
       console.error('Error quarantining SMS:', error);
     }
@@ -39,12 +38,9 @@ export class QuarantineService {
     }
   }
 
+  // Errors propagate: otherwise a failed approval would look done while the SMS stays in quarantine
   static async markAsReviewed(id: number, userAction: 'deleted' | 'approved' | 'blocked_number'): Promise<void> {
-    try {
-      await databaseService.markQuarantinedAsReviewed(id, userAction);
-    } catch (error) {
-      console.error('Error marking SMS as reviewed:', error);
-    }
+    await databaseService.markQuarantinedAsReviewed(id, userAction);
   }
 
   // Errors propagate so the UI never reports a deletion that did not happen

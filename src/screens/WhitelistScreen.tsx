@@ -250,7 +250,7 @@ export const WhitelistScreen: React.FC = () => {
           <View style={styles.emptyState}>
             <Text style={styles.emptyText}>No hay contactos en la lista blanca</Text>
             <Text style={styles.emptySubtext}>
-              Los contactos añadidos nunca serán bloqueados
+              Sus mensajes no se bloquean; si son peligrosos, van a cuarentena
             </Text>
           </View>
         }

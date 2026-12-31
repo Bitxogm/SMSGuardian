@@ -51,16 +51,14 @@ export class URLThreatAnalyzer {
     phishTank: (API_KEYS as { phishTank?: string }).phishTank ?? '',
   };
 
-  static async analyzeURL(url: string): Promise<URLThreatResult> {
+  /** `localOnly` skips every reputation service, so the URL never leaves the device. */
+  static async analyzeURL(url: string, { localOnly = false } = {}): Promise<URLThreatResult> {
     try {
-      console.log(`🔍 Analyzing URL: ${url}`);
-
       // 1. ANÁLISIS LOCAL (Rápido)
       const local = this.quickLocalAnalysis(url);
 
       // Dominio oficial (whitelist): limpio sin llamar a la red
       if (local.official) {
-        console.log(`✅ Official domain detected (${url}). Skipping online scan.`);
         return {
           url,
           verdict: 'clean',
@@ -75,7 +73,7 @@ export class URLThreatAnalyzer {
 
       // 2. ANÁLISIS ONLINE (solo con claves)
       const checks: SourceCheck[] = [];
-      if (this.hasAPIKeys()) {
+      if (!localOnly && this.hasAPIKeys()) {
         console.log(`🌐 Initiating Deep Online Analysis...`);
         const settled = await Promise.allSettled([
           this.queryVirusTotal(url),
@@ -86,7 +84,7 @@ export class URLThreatAnalyzer {
           if (result.status === 'fulfilled' && result.value) checks.push(result.value);
         });
       } else {
-        console.log(`⚠️ No API keys found. Relying on local heuristics only.`);
+        console.log('Local heuristics only');
       }
 
       const verdict = this.combineResults(url, local, checks);

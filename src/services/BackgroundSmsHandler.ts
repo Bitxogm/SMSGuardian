@@ -7,12 +7,12 @@ import { claimSms, smsKey } from './smsDedupe';
 const { SMSModule } = NativeModules;
 
 export const backgroundSmsHandler = async (taskData: any) => {
-  console.log('started background SMS task', taskData);
+  // Never log taskData: it carries the sender and the SMS body
   const { phoneNumber, messageBody, timestamp } = taskData;
   const msgTimestamp = timestamp || Date.now();
 
   if (!phoneNumber || !messageBody) {
-    console.warn('Background SMS Task missing data:', taskData);
+    console.warn('Background SMS Task missing data');
     return;
   }
 

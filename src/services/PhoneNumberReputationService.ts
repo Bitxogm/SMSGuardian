@@ -7,6 +7,8 @@
  * 3. Known Patterns (Robocalls, Wangiri fraud)
  */
 
+import { phoneVariants } from '../utils/phoneUtils';
+
 export type ReputationRiskLevel = 'SAFE' | 'NEUTRAL' | 'SUSPICIOUS' | 'DANGEROUS';
 
 export interface ReputationResult {
@@ -43,6 +45,9 @@ export class PhoneNumberReputationService {
     /^(?:\+34)?90[57]\d{6}$/,  // 905, 907
     /^(?:\+34)?118\d{2}$/       // 118xx Directory enquiries
   ];
+
+  // Numbers seen in scam messages users received. Local list, no lookup involved.
+  private static readonly KNOWN_SCAM_NUMBERS = ['931845156', '612203803'];
 
   static analyzeNumber(phoneNumber: string): ReputationResult {
     let score = 0;
@@ -93,6 +98,13 @@ export class PhoneNumberReputationService {
       }
     }
 
+    const variants = phoneVariants(phoneNumber);
+    if (this.KNOWN_SCAM_NUMBERS.some(known => variants.includes(known))) {
+      score = Math.max(score, 85);
+      label = 'Known Scam Number';
+      details = 'Number seen in previous scam messages.';
+    }
+
     // Determine Risk Level
     let riskLevel: ReputationRiskLevel = 'NEUTRAL';
     if (score === 0) riskLevel = 'SAFE'; // Standard mobile/landline
@@ -108,45 +120,5 @@ export class PhoneNumberReputationService {
       label: label === 'Unknown' ? 'Standard Number' : label,
       details
     };
-  }
-
-  /**
-   * NUEVO: Análisis asíncrono que permite consultas externas (Web Lookups)
-   */
-  static async analyzeNumberAsync(phoneNumber: string): Promise<ReputationResult> {
-    // Primero hacemos el análisis local rápido
-    const localResult = this.analyzeNumber(phoneNumber);
-
-    // Si ya es Peligroso, no hace falta buscar más
-    if (localResult.riskLevel === 'DANGEROUS') return localResult;
-
-    try {
-      // AQUÍ: Simulación de consulta a base de datos web de spam
-      // En una implementación real, aquí llamaríamos a una API de reputación (Truecaller, Numverify, etc.)
-      const isWebSpam = await this.mockWebSpamCheck(phoneNumber);
-
-      if (isWebSpam) {
-        localResult.score = Math.max(localResult.score, 85);
-        localResult.riskLevel = 'DANGEROUS';
-        localResult.label = 'Web-Reported Spam';
-        localResult.details += ' - Number reported as malicious in web databases.';
-      }
-    } catch (e) {
-      console.warn('Web reputation check failed:', e);
-    }
-
-    return localResult;
-  }
-
-  private static async mockWebSpamCheck(phoneNumber: string): Promise<boolean> {
-    // Simulamos una latencia de red
-    return new Promise((resolve) => {
-      setTimeout(() => {
-        // Marcamos como spam si es un número que ha aparecido en nuestros ejemplos de smishing
-        const knownSpam = ['931845156', '612203803'];
-        const clean = phoneNumber.replace(/\s/g, '').replace(/\+34/, '');
-        resolve(knownSpam.some(s => clean.includes(s)));
-      }, 100);
-    });
   }
 }

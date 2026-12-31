@@ -247,7 +247,7 @@ public class SMSModule extends ReactContextBaseJavaModule {
     }
 
     private static void sendLogEvent(String eventName, String phoneNumber, String messageBody, long timestamp, String reason) {
-        Log.d(TAG, "Sending event: " + eventName + " for " + phoneNumber);
+        Log.d(TAG, "Sending event: " + eventName);
         
         if (reactContext != null) {
             try {
@@ -263,7 +263,7 @@ public class SMSModule extends ReactContextBaseJavaModule {
                     .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
                     .emit(eventName, params);
 
-                Log.e(TAG, "Event " + eventName + " emitted successfully to JS");
+                Log.d(TAG, "Event " + eventName + " emitted successfully to JS");
             } catch (Exception e) {
                 Log.e(TAG, "Error sending event " + eventName, e);
             }
